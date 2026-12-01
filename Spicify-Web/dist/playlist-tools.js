@@ -109,7 +109,7 @@
     if (list && !canEdit(list)) return;
     const handle = element('button','playlist-grip','⠿');
     handle.type = 'button';
-    handle.title = 'Glisser pour déplacer le titre';
+    handle.title = t('Glisser pour déplacer le titre');
     handle.setAttribute('aria-label','Déplacer ' + track.title + ' avec la souris ou le doigt');
     handle.tabIndex = -1;
     row.dataset.reorderId = track.id;
@@ -171,6 +171,7 @@
     render();
   }
 
+  window.spicifyPlaylistCover = (list,cover) => saveCover(list,cover);
   fileInput.onchange = async () => {
     const list = activePlaylist();
     const file = fileInput.files[0];
@@ -204,7 +205,7 @@
 
   function showSelection() {
     submit.disabled = busy || (targetList ? !selection.size : !nameInput.value.trim());
-    $('playlist-picker-status').textContent = selection.size ? selection.size + (selection.size === 1 ? ' titre sélectionné' : ' titres sélectionnés') : '';
+    $('playlist-picker-status').textContent = selection.size ? selection.size + (selection.size === 1 ? t(' titre sélectionné') : t(' titres sélectionnés')) : (targetList ? t('Aucun titre sélectionné') : t('Tu peux ajouter des titres plus tard.'));
   }
   function showCandidates() {
     const query = normalize($('playlist-picker-search').value.trim());
@@ -219,19 +220,26 @@
       box.type = 'checkbox';
       box.checked = selection.has(track.id);
       box.onchange = () => { if (box.checked) selection.add(track.id); else selection.delete(track.id); showSelection(); };
-      label.append(box,element('span','',track.title + ' · ' + track.artist));
+      const cover = new Image();
+      cover.src = track.artwork || './spicify-black-192.png';
+      cover.alt = '';
+      cover.loading = 'lazy';
+      const text = element('span','playlist-pick-copy','');
+      text.append(element('strong','track-title',track.title),element('small','track-meta',track.artist));
+      label.append(cover,text,box);
       container.append(label);
     }
-    if (!container.childElementCount) container.textContent = 'Aucun titre à ajouter.';
+    if (!container.childElementCount) container.textContent = t('Aucun titre à ajouter.');
   }
   function openPicker(list, name = '', ids = []) {
     if (busy) return;
     targetList = list;
     selection = new Set(ids);
-    $('playlist-picker-title').textContent = list ? 'Ajouter des titres' : 'Créer une playlist';
+    $('playlist-picker-title').textContent = list ? t('Ajouter des titres') : t('Créer une playlist');
     $('playlist-name-label').hidden = Boolean(list);
     nameInput.value = name;
-    submit.textContent = list ? 'Ajouter la sélection' : 'Créer la playlist';
+    $('playlist-search-label').textContent = list ? t('Titres disponibles') : t('Choisir des titres');
+    submit.textContent = list ? t('Ajouter la sélection') : t('Créer la playlist');
     $('playlist-picker-search').value = '';
     showCandidates();
     showSelection();
@@ -248,6 +256,12 @@
     if (canEdit(list)) openPicker(list);
   };
   nameInput.oninput = showSelection;
+  nameInput.onkeydown = event => {
+    if (event.key === 'Enter' && !submit.disabled) {
+      event.preventDefault();
+      submit.click();
+    }
+  };
   $('playlist-picker-search').oninput = showCandidates;
   submit.onclick = async () => {
     if (busy || submit.disabled) return;
@@ -260,7 +274,7 @@
         const ids = [...selection];
         const serverIds = new Set(catalogue.map(track => track.id));
         if (ids.length > 500) throw new Error('Choisis 500 titres maximum.');
-        const list = window.privateApiReady && ids.every(id=>serverIds.has(id)) && !tracks().some(track=>track.local && selection.has(track.id))
+        const list = window.privateApiReady && !window.spicifyConnectActive && ids.every(id=>serverIds.has(id)) && !tracks().some(track=>track.local && selection.has(track.id))
           ? await api('/api/playlists',{method:'POST',body:JSON.stringify({name,ids})})
           : {id:'playlist-' + crypto.randomUUID(),name,ids};
         playlists.push(list);
@@ -271,6 +285,7 @@
         render();
       }
       picker.close();
+      notice(targetList ? t('Titres ajoutés à ') + targetList.name : t('Playlist créée'));
     } catch(error) {
       $('playlist-picker-status').textContent = error.message;
       submit.disabled = false;

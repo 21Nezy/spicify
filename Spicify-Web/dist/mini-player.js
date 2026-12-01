@@ -15,7 +15,7 @@
     controls.title.textContent = $('playing').textContent;
     controls.artist.textContent = $('artist').textContent;
     controls.play.textContent = audio.paused ? '▶' : 'Ⅱ';
-    controls.play.setAttribute('aria-label',audio.paused ? 'Lecture' : 'Pause');
+    controls.play.setAttribute('aria-label',audio.paused ? t('Lecture') : t('Pause'));
     controls.play.disabled = $('play').disabled;
   }
   function closeFallback(notifyHost = true) {
@@ -29,7 +29,7 @@
   }
   function showFallback() {
     fallback = element('section','mini-player-fallback');
-    fallback.setAttribute('aria-label','Mini lecteur');
+    fallback.setAttribute('aria-label',t('Mini lecteur'));
     if (bridge) fallback.addEventListener('pointerdown', event => {
       if (event.button === 0 && !event.target.closest('button')) bridge.postMessage('drag-mini');
     });
@@ -39,7 +39,7 @@
     const title = element('strong');
     const artist = element('small');
     const actions = element('nav');
-    for (const [id,icon,label] of [['prev','⏮','Précédent'],['play','▶','Lecture'],['next','⏭','Suivant']]) {
+    for (const [id,icon,label] of [['prev','⏮',t('Précédent')],['play','▶',t('Lecture')],['next','⏭',t('Suivant')]]) {
       const button = element('button','',icon);
       button.setAttribute('aria-label',label);
       button.onclick = () => $(id).click();
@@ -79,7 +79,7 @@
       const title = doc.createElement('strong');
       const artist = doc.createElement('small');
       const actions = doc.createElement('nav');
-      const buttons = [['prev','⏮','Précédent'],['play','▶','Lecture'],['next','⏭','Suivant']].map(([id,icon,label]) => {
+      const buttons = [['prev','⏮',t('Précédent')],['play','▶',t('Lecture')],['next','⏭',t('Suivant')]].map(([id,icon,label]) => {
         const button = doc.createElement('button');
         button.textContent = icon;
         button.setAttribute('aria-label',label);

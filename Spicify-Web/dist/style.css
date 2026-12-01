@@ -254,3 +254,51 @@ dialog[open]:not(#player-stage):not(#lyrics-dialog) {animation:dialog-in .20s ea
 #notice.toast-visible {display:block; z-index:20; animation:toast-in .22s ease-out both;}
 @media (prefers-reduced-motion:reduce) { #notice.toast-visible {animation:none !important;} }
 @media (prefers-reduced-motion:reduce) { :is(.music-card,.playlist-choice,.playlist-link,.track-actions button,.transport button,.panel-switches button):active {transform:none;} }
+
+#now-panel [hidden] {display:none;}
+#now-panel:not(:has(.cover:not([hidden]))) {background:var(--panel);}
+footer .transport {gap:clamp(3px,1vw,12px);}
+footer .transport button {color:var(--muted);}
+footer .transport button:is(:hover,[aria-pressed=true]) {color:var(--ink);}
+footer .transport button[aria-pressed=true] {box-shadow:inset 0 -2px var(--accent);}
+footer .transport #play {width:44px; height:44px; color:#fff; background:#26272c; border:1px solid #ffffff20;}
+footer .transport #play:hover {background:#3a3b42;}
+footer #seek {appearance:none; height:5px; background:linear-gradient(to right,var(--accent) var(--seek-progress,0%),var(--line) var(--seek-progress,0%)); border-radius:8px; cursor:pointer;}
+footer #seek::-webkit-slider-thumb {appearance:none; width:12px; height:12px; border-radius:50%; background:var(--ink);}
+footer #seek::-moz-range-thumb {width:12px; height:12px; border:0; border-radius:50%; background:var(--ink);}
+footer #seek:disabled {opacity:.55; cursor:default;}
+
+.playlist-head {gap:6px; flex-wrap:wrap;}
+#new-playlist,#now-add-playlist,#playlist-destination-new {background:var(--raised); border:1px solid var(--line); border-radius:10px; padding:7px 10px; font-size:.8rem; font-weight:650;}
+#new-playlist:hover,#now-add-playlist:hover,#playlist-destination-new:hover {border-color:var(--accent);}
+#playlist-empty {color:var(--muted); font-size:.79rem; padding:10px;}
+#now-add-playlist {margin-top:12px;}
+.favorite-button {font-size:1.26rem; line-height:1; border-radius:8px; color:var(--muted);}
+.favorite-button:hover,.favorite-button[aria-pressed=true] {color:var(--accent);}
+.playing-actions {display:flex; align-items:center; gap:4px; margin-top:3px;}
+.playing-actions button {min-height:26px; padding:2px 6px;}
+.playing-actions button:disabled {opacity:.5;}
+#playlist-picker {padding:clamp(12px,3vw,24px);}
+#playlist-name-label {display:grid; gap:6px; margin:14px 0;}
+#playlist-picker input:is([type=search],:not([type])) {border:1px solid var(--line); border-radius:9px; background:var(--raised); color:var(--ink); padding:9px 10px;}
+#playlist-picker-search {margin:5px 0 8px;}
+.playlist-search-label {color:var(--muted); font-size:.85rem;}
+#playlist-picker-list {max-height:34dvh;}
+.playlist-pick-row {cursor:pointer; border-radius:8px; margin:3px;}
+.playlist-pick-row:has(:checked) {background:var(--raised); box-shadow:inset 2px 0 var(--accent);}
+.playlist-pick-row:hover {background:var(--raised);}
+.playlist-pick-row img {width:36px; height:36px; object-fit:cover; border-radius:6px;}
+.playlist-pick-row input {width:18px; height:18px; flex:none;}
+.playlist-pick-copy {min-width:0; flex:1;}
+.playlist-picker-footer {display:flex; align-items:center; gap:10px; justify-content:space-between; margin-top:12px; border-top:1px solid var(--line);}
+#playlist-picker-status {font-size:.84rem; color:var(--muted);}
+#playlist-picker-save {flex:none; color:var(--bg); background:var(--ink); font-weight:700; margin-top:9px;}
+#playlist-picker-save:disabled {opacity:.46;}
+
+.now-track-heading {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:start;}
+#now-favorite {width:38px; height:38px; background:var(--raised); border:1px solid var(--line);}
+#now-favorite:hover,#now-favorite[aria-pressed=true] {border-color:var(--accent);}
+
+.v5-tools .panel-switches {margin:0;}
+
+body:not(.public-catalogue) .public-storage-note {display:none;}

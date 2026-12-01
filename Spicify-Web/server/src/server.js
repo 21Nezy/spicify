@@ -6,6 +6,9 @@ const mm = require('music-metadata');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const {parse:parseYaml} = require('yaml');
+const libraryManager=require('./library-manager');
+const mountConnect=require('./connect');
 const { execFile } = require('node:child_process');
 
 const app = express();
@@ -107,7 +110,7 @@ async function indexLibrary() {
   for (const entry of entries) {
    const full = path.join(dir, entry.name);
    if (entry.isSymbolicLink()) continue;
-   if (entry.isDirectory()) await walk(full);
+   if (entry.isDirectory() && !(dir===MUSIC_DIR && ['_spicify-quality','_spicify-managed'].includes(entry.name))) await walk(full);
    else if (entry.isFile() && AUDIO_EXT.has(path.extname(entry.name).toLowerCase())) found.push(full);
   }
  }
@@ -155,12 +158,15 @@ function sendPrivateFile(res, filename, directory, headers) {
 }
 
 app.disable('x-powered-by');
-app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests:null, defaultSrc:["'self'"], scriptSrc:["'self'"], styleSrc:["'self'","'unsafe-inline'"], imgSrc:["'self'","data:","blob:"], mediaSrc:["'self'","blob:"], connectSrc:["'self'"], objectSrc:["'none'"], baseUri:["'self'"], frameAncestors:["'none'"] } }, crossOriginResourcePolicy:{policy:'same-origin'} }));
+app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests:null, defaultSrc:["'self'"], scriptSrc:["'self'"], styleSrc:["'self'","'unsafe-inline'"], imgSrc:["'self'","data:","blob:"], mediaSrc:["'self'","blob:"], connectSrc:publicMode?["'self'"]:["'self'",'https://*.onrender.com'], objectSrc:["'none'"], baseUri:["'self'"], frameAncestors:["'none'"] } }, crossOriginResourcePolicy:{policy:'same-origin'} }));
+const managedLibrary=libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile});
+managedLibrary.setup(app,express);
+const connectReady=mountConnect(app,express,{db,publicMode});
 app.use('/api', (req,res,next) => {
  res.set('Cache-Control', 'no-store');
  if (publicMode) {
   const readable = ['/health','/tracks','/lyrics/search'].includes(req.path) ||
-   /^\/tracks\/[^/]+\/(stream|lyrics|artwork)$/.test(req.path);
+   /^\/tracks\/[^/]+\/(stream|lyrics|artwork|audio-info)$/.test(req.path);
   if (!readable || !['GET','HEAD'].includes(req.method)) return res.sendStatus(403);
   return next();
  }
@@ -171,7 +177,9 @@ app.use('/api', (req,res,next) => {
  if (!['GET','HEAD'].includes(req.method) && req.get('x-spicify-local') !== '1') return res.sendStatus(403);
  next();
 });
-app.use(express.json({limit:'64kb'}));
+app.all('/api/tracks/:id/:kind(stream|audio-info|lyrics|artwork)',managedLibrary.media);
+const parseDefault=express.json({limit:'64kb'}), parseRestore=express.json({limit:'4mb'});
+app.use((req,res,next)=>(req.path==='/api/profile-backup'?parseRestore:parseDefault)(req,res,next));
 app.get('/api/profiles',(req,res)=>res.json(db.prepare("SELECT id,name FROM profiles ORDER BY id='principal' DESC,name COLLATE NOCASE").all()));
 app.post('/api/profiles',(req,res)=>{
  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
@@ -211,10 +219,7 @@ app.get('/api/library/duplicates', async (req,res,next) => {
  } catch (error) { next(error); }
 });
 
-app.get('/api/tracks', (req,res)=>{
- const rows=db.prepare('SELECT * FROM tracks ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, title COLLATE NOCASE').all();
- res.json(rows.map(publicTrack));
-});
+app.get('/api/tracks',(req,res,next)=>managedLibrary.list().then(rows=>res.json(rows)).catch(next));
 app.post('/api/library/scan',async(req,res,next)=>{try{await scanLibrary();res.json({ok:true,count:db.prepare('SELECT count(*) n FROM tracks').get().n});}catch(error){next(error);}});
 app.patch('/api/tracks/:id', (req,res) => {
  const {title,artist,album} = req.body || {};
@@ -223,12 +228,85 @@ app.patch('/api/tracks/:id', (req,res) => {
  if (!result.changes) return res.sendStatus(404);
  res.json({ok:true});
 });
-app.get('/api/tracks/:id/stream',(req,res)=>{
- const row=db.prepare('SELECT file_path,mime FROM tracks WHERE id=?').get(req.params.id);
- if(!row) return res.sendStatus(404);
- res.type(row.mime);
- return sendPrivateFile(res,row.file_path,MUSIC_DIR,{'Cache-Control':'private, no-store'});
+const qualityFolder = '_spicify-quality';
+const audioQualities = {
+ aac96: {bitrate:96000,ext:'m4a',mime:'audio/mp4',codec:/aac/i},
+ aac128:{bitrate:128000,ext:'m4a',mime:'audio/mp4',codec:/aac/i},
+ aac256:{bitrate:256000,ext:'m4a',mime:'audio/mp4',codec:/aac/i},
+ mp3320:{bitrate:320000,ext:'mp3',mime:'audio/mpeg',codec:/layer\s*3|mp3/i},
+};
+const audioInfoCache = new Map();
+async function describeAudio(file,mime) {
+ const info=await fs.promises.stat(file);
+ if(!info.isFile())throw Error('Audio file missing');
+ const cached=audioInfoCache.get(file);
+ if(cached?.mtime===info.mtimeMs&&cached?.size===info.size)return cached.data;
+ const {format,common}=await mm.parseFile(file,{skipCovers:true});
+ const data={mime,format:format.container,codec:format.codec,bitrate:format.bitrate,
+  sampleRate:format.sampleRate,channels:format.numberOfChannels,bits:format.bitsPerSample,
+  duration:format.duration,size:info.size,lossless:format.lossless,replayGain:common.replaygain_track_gain?.dB};
+ if(audioInfoCache.size>=320)audioInfoCache.delete(audioInfoCache.keys().next().value);
+ audioInfoCache.set(file,{mtime:info.mtimeMs,size:info.size,data});
+ return data;
+}
+function within(root,file){
+ const relative=path.relative(root,file);
+ return Boolean(relative&&relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative));
+}
+async function inspectVariant(row,code){
+ const profile=Object.hasOwn(audioQualities,code)?audioQualities[code]:null;
+ if(!profile)return null;
+ try{
+  const library=await fs.promises.realpath(MUSIC_DIR);
+  const original=await fs.promises.realpath(row.file_path);
+  const reserved=path.join(library,qualityFolder);
+  if(!within(library,original))return null;
+  const variants=path.join(reserved,code);
+  const relative=path.relative(library,original);
+  const candidate=await fs.promises.realpath(path.join(variants,relative+'.'+profile.ext));
+  if(!within(variants,candidate))return null;
+  const data=await describeAudio(candidate,profile.mime);
+  if(!profile.codec.test(data.codec||'')||Math.abs(data.bitrate-profile.bitrate)>profile.bitrate*.12||
+     !Number.isFinite(data.bitrate)||!Number.isFinite(data.duration)||Math.abs(data.duration-row.duration)>1.5)return null;
+  return {file:candidate,root:variants,data,mime:profile.mime,code};
+ }catch{return null;}
+}
+app.get('/api/tracks/:id/stream',async(req,res)=>{
+ const row=db.prepare('SELECT file_path,mime,duration FROM tracks WHERE id=?').get(req.params.id);
+ if(!row)return res.sendStatus(404);
+ const requested=typeof req.query.quality==='string'?req.query.quality:'original';
+ const variant=await inspectVariant(row,requested);
+ res.set('X-Spicify-Quality',variant?.code || 'original');
+ res.type(variant?.mime || row.mime);
+ return sendPrivateFile(res,variant?.file || row.file_path,variant?.root || MUSIC_DIR,{'Cache-Control':'private, no-store'});
 });
+app.get('/api/tracks/:id/audio-info',async(req,res)=>{
+ const row=db.prepare('SELECT file_path,mime,duration FROM tracks WHERE id=?').get(req.params.id);
+ if(!row)return res.sendStatus(404);
+ try{
+  const file=await fs.promises.realpath(row.file_path);
+  if(!within(await fs.promises.realpath(MUSIC_DIR),file))return res.sendStatus(403);
+  const original=await describeAudio(file,row.mime);
+  const variants=(await Promise.all(Object.keys(audioQualities).map(code=>inspectVariant(row,code)))).filter(Boolean);
+  const chosen=typeof req.query.quality==='string'?variants.find(item=>item.code===req.query.quality):null;
+  res.json({...chosen?.data || original,encoding:chosen?.code || 'original',
+   qualities:[...variants.map(item=>item.code),...(original.lossless===true?['flac']:[])]});
+ }catch{res.status(404).json({error:'Métadonnées indisponibles.'});}
+});
+function wordSyncedLines(record) {
+ if (record.hasWordSync !== true || typeof record.lyricsfile !== 'string' || record.lyricsfile.length > 300_000) return [];
+ try {
+  const data = parseYaml(record.lyricsfile,{maxAliasCount:0,logLevel:'silent'});
+  if (!Array.isArray(data?.lines)) return [];
+  const timestamp = n => Number.isFinite(n) && n >= 0 ? n / 1000 : undefined;
+  return data.lines.slice(0,2000).filter(line=>typeof line?.text === 'string' && timestamp(line.start_ms) !== undefined).map(line=>({
+   time:timestamp(line.start_ms), end:timestamp(line.end_ms), text:line.text.slice(0,1000),
+   words:Array.isArray(line.words) ? line.words.slice(0,200).filter(word=>
+    typeof word?.text === 'string' && timestamp(word.start_ms) !== undefined
+   ).map(word=>({text:word.text.slice(0,250), time:timestamp(word.start_ms), end:timestamp(word.end_ms)})) : [],
+  }));
+ } catch { return []; }
+}
 app.get('/api/lyrics/search',async (req,res)=>{
  const {track_name:title,artist_name:artist} = req.query;
  if (![title,artist].every(value=>typeof value === 'string' && value.trim() && value.length <= 250)) {
@@ -246,8 +324,12 @@ app.get('/api/lyrics/search',async (req,res)=>{
   const items = await response.json();
   if (!Array.isArray(items)) return res.sendStatus(502);
   res.set('Cache-Control','private, no-store');
-  res.json(items.filter(item=>item && typeof item.syncedLyrics === 'string').slice(0,20)
-   .map(({trackName,artistName,albumName,duration,syncedLyrics})=>({trackName,artistName,albumName,duration,syncedLyrics})));
+  res.json(items.filter(item=>item && (typeof item.syncedLyrics === 'string' ||
+   typeof item.plainLyrics === 'string' || item.hasWordSync === true || item.instrumental === true)).slice(0,20)
+   .map(item=>{
+    const {trackName,artistName,albumName,duration,syncedLyrics,plainLyrics,instrumental}=item;
+    return {trackName,artistName,albumName,duration,syncedLyrics,plainLyrics,instrumental,lines:wordSyncedLines(item)};
+   }));
  } catch {
   res.sendStatus(502);
  }
@@ -339,7 +421,40 @@ app.put('/api/playlists/:id/cover',(req,res)=>{
 app.get('/api/history',(req,res)=>res.json(db.prepare('SELECT track_id,played_at FROM history WHERE profile_id=? ORDER BY id DESC LIMIT 200').all(req.profileId)));
 app.post('/api/history/:id',(req,res)=>{if(!db.prepare('SELECT 1 FROM tracks WHERE id=?').get(req.params.id))return res.sendStatus(404);db.prepare('INSERT INTO history(track_id,profile_id) VALUES(?,?)').run(req.params.id,req.profileId);db.prepare('DELETE FROM history WHERE profile_id=? AND id NOT IN (SELECT id FROM history WHERE profile_id=? ORDER BY id DESC LIMIT 200)').run(req.profileId,req.profileId);res.json({ok:true});});
 app.delete('/api/history',(req,res)=>{db.prepare('DELETE FROM history WHERE profile_id=?').run(req.profileId);res.json({ok:true});});
-app.get('/api/health',(req,res)=>res.json({ok:true,publicCatalogue:publicMode}));
+app.get('/api/profile-backup',(req,res)=>{
+ const profile=req.profileId;
+ const playlists=db.prepare('SELECT id,name,cover FROM playlists WHERE profile_id=? ORDER BY created_at').all(profile)
+  .map(item=>({...item,ids:db.prepare('SELECT track_id FROM playlist_tracks WHERE playlist_id=? ORDER BY position').all(item.id).map(row=>row.track_id)}));
+ res.json({playlists,favorites:db.prepare('SELECT track_id FROM profile_favorites WHERE profile_id=?').all(profile).map(row=>row.track_id),
+  history:db.prepare('SELECT track_id,played_at FROM history WHERE profile_id=? ORDER BY id DESC LIMIT 200').all(profile)});
+});
+app.post('/api/profile-backup',(req,res)=>{
+ const {playlists,favorites,history}=req.body||{};
+ if(![playlists,favorites,history].every(Array.isArray)||playlists.length>500||favorites.length>10000||history.length>200)
+  return res.status(400).json({error:'Sauvegarde de profil invalide.'});
+ const profile=req.profileId;
+ const trackExists=db.prepare('SELECT 1 FROM tracks WHERE id=?');
+ const exists=db.prepare('SELECT 1 FROM playlists WHERE id=?');
+ const tx=db.transaction(()=>{
+  for(const entry of playlists){
+   if(typeof entry?.id!=='string'||entry.id.length>120||!Array.isArray(entry.ids)||typeof entry.name!=='string'||!entry.name.trim()||exists.get(entry.id))continue;
+   const cover=typeof entry.cover==='string'&&entry.cover.length<=56000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(entry.cover)?entry.cover:null;
+   db.prepare('INSERT INTO playlists(id,name,cover,profile_id) VALUES(?,?,?,?)').run(entry.id,entry.name.trim().slice(0,80),cover,profile);
+   const insert=db.prepare('INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,position) VALUES(?,?,?)');
+   entry.ids.slice(0,500).forEach((id,index)=>{if(typeof id==='string'&&trackExists.get(id))insert.run(entry.id,id,index);});
+  }
+  const add=db.prepare('INSERT OR IGNORE INTO profile_favorites(profile_id,track_id) VALUES(?,?)');
+  for(const id of favorites)if(typeof id==='string'&&trackExists.get(id))add.run(profile,id);
+  const eventExists=db.prepare('SELECT 1 FROM history WHERE profile_id=? AND track_id=? AND played_at=?');
+  const eventAdd=db.prepare('INSERT INTO history(profile_id,track_id,played_at) VALUES(?,?,?)');
+  for(const event of [...history].reverse()){
+   if(typeof event?.track_id==='string'&&typeof event.played_at==='string'&&event.played_at.length<=40&&Number.isFinite(Date.parse(event.played_at))&&trackExists.get(event.track_id)&&!eventExists.get(profile,event.track_id,event.played_at))
+    eventAdd.run(profile,event.track_id,event.played_at);
+  }
+ });
+ tx();res.json({ok:true});
+});
+app.get('/api/health',(req,res)=>res.json({ok:true,publicCatalogue:publicMode,libraryCloud:managedLibrary.publicAvailable,connectReady}));
 app.post('/api/backup', async (req,res,next) => {
  try {
   const folder = path.join(DATA_DIR,'backups');

@@ -1,5 +1,5 @@
-const cacheName = 'ma-musique-v45';
-const assets = ['./', './index.html', './style.css?v=43', './app.js?v=45', './playlist-tools.js?v=6', './mini-player.js?v=4', './playlist-import.js?v=1', './listening-recap.js?v=2', './sound-preferences.js?v=5', './lyrics.js?v=8', './manifest.webmanifest', './spicify-black-180.png', './spicify-black-192.png', './spicify-black-512.png', './catalogue.json'];
+const cacheName = 'ma-musique-v80-connect';
+const assets = ['./', './index.html', './connect.css?v=1', './connect.js?v=3', './library-manager.css?v=1', './library-manager.js?v=1', './profile-backup.js?v=1', './playlist-studio.js?v=1', './audio-lab.js?v=1', './audio-lab.css?v=1', './audio-meter-worklet.js?v=1', './experience.css?v=1', './command-center.js?v=3', './audio-settings.css?v=1', './audio-settings.js?v=4', './premium.css?v=2', './premium.js?v=2', './style.css?v=50', './language.js?v=6', './app.js?v=80.1', './playlist-tools.js?v=10', './mini-player.js?v=5', './playlist-import.js?v=3', './listening-recap.js?v=3', './sound-preferences.js?v=7', './lyrics.js?v=10', './manifest.webmanifest', './spicify-black-180.png', './spicify-black-192.png', './spicify-black-512.png', './catalogue.json'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets.map(url => new Request(url, {cache:'reload'})))).then(() => self.skipWaiting()));
 });

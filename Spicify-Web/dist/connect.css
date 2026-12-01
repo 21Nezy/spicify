@@ -1,0 +1,26 @@
+#connect-dialog {width:min(760px,calc(100% - 24px));max-width:none;padding:16px;border:1px solid var(--line);}
+#connect-auth {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}
+#connect-auth label {display:grid;gap:4px;}
+#connect-auth label:has([type=checkbox]) {display:flex;align-items:center;}
+#connect-auth > div {grid-column:1/-1;}
+#connect-auth input:not([type=checkbox]) {color:var(--ink);background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:7px;min-width:0;}
+#connect-status {color:var(--muted);}
+#connect-dialog section {border:1px solid var(--line);border-radius:10px;padding:9px;margin:9px 0;}
+#connect-dialog section h3 {margin:0 0 7px;padding:0;border:0;}
+.connect-device {display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line);}
+.connect-device small {display:block;color:var(--muted);font-size:.77rem;}
+.connect-actions,#connect-transport,#connect-queue-add {display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
+#connect-dialog button:disabled {opacity:.46;}
+#connect-transport label,#connect-queue-add select {min-width:0;}
+#connect-transport input {max-width:95px;accent-color:var(--accent);}
+#connect-queue {padding-inline-start:24px;}
+#connect-queue li button {margin-inline-start:7px;padding:4px;}
+#open-connect.is-connected {color:var(--accent);border-color:var(--accent);}
+#connect-pending {background:var(--accent);color:#17131e;font-weight:650;}
+@media (max-width:680px){
+ #connect-dialog {padding:8px;}
+ #connect-auth {grid-template-columns:minmax(0,1fr);}
+ .connect-device {align-items:start;flex-direction:column;}
+ .top-actions .settings-button {padding:5px;font-size:.74rem;}
+ #connect-pending {position:fixed;bottom:92px;right:9px;z-index:18;}
+}

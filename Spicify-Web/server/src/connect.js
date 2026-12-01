@@ -1,0 +1,341 @@
+const crypto=require('node:crypto');
+const {promisify}=require('node:util');
+const {rateLimit}=require('express-rate-limit');
+const scrypt=promisify(crypto.scrypt);
+const DEVICE_ALIVE=22000, SESSION=30*86400000, COMMAND_TTL=32000;
+const idOk=value=>typeof value==='string'&&/^[\w.-]{1,120}$/.test(value);
+const own=(value,key)=>Object.hasOwn(value||{},key);
+const asText=(value,max=160)=>typeof value==='string'?value.trim().slice(0,max):'';
+const map=()=>Object.create(null);
+const error=(status,message)=>Object.assign(new Error(message),{status,connect:true});
+const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
+const preferenceValues={
+ theme:['dark','light','oled','glass','minimal','midnight','ocean','sunset'],
+ dynamicColors:'boolean',accentEnabled:'boolean',motion:'boolean',accent:'hex',sort:['default','title','artist','album','duration'],
+ shuffle:'boolean',repeat:[false,true,'one','all'],autoplay:'boolean',crossfade:'crossfade'
+};
+function preference(name,value){
+ const type=preferenceValues[name];
+ if(Array.isArray(type))return type.includes(value);
+ if(type==='boolean')return typeof value==='boolean';
+ if(type==='hex')return typeof value==='string'&&/^#[a-f0-9]{6}$/i.test(value);
+ return type==='crossfade'&&Number.isFinite(value)&&value>=0&&value<=12;
+}
+function reference(value){
+ if(!idOk(value?.id)||!asText(value.title))return null;
+ return {id:value.id,title:asText(value.title),artist:asText(value.artist),album:asText(value.album),
+   duration:Number.isFinite(value.duration)?Math.max(0,Math.min(86400,value.duration)):0};
+}
+function trackKey(ref){
+ const fields=[ref.title,ref.artist,ref.album].map(value=>value.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' '));
+ return hash(JSON.stringify([...fields,Math.round(ref.duration||0)])).slice(0,28);
+}
+function cleanedQueue(value){
+ if(!Array.isArray(value)||value.length>100)throw error(400,'File d’attente invalide.');
+ return value.map(reference).filter(Boolean);
+}
+function playlist(value){
+ const name=asText(value?.name,80);
+ if(!name||!Array.isArray(value.tracks)||value.tracks.length>500)throw error(400,'Playlist invalide.');
+ const cover=typeof value.cover==='string'&&value.cover.length<=56000&&/^data:image\/jpeg;base64,[a-z0-9+/]+={0,2}$/i.test(value.cover)?value.cover:null;
+ return {name,tracks:value.tracks.map(reference).filter(Boolean),cover};
+}
+function changes(input){
+ if(input==null)return null;
+ if(!input||typeof input!=='object')throw error(400,'Synchronisation invalide.');
+ const output={};
+ for(const [key,max] of [['favorites',3000],['playlists',300],['history',200]]){
+  if(!own(input,key))continue;
+  const items=input[key];
+  if(!Array.isArray(items)||items.length>max)throw error(400,'Synchronisation trop volumineuse.');
+  output[key]=items.map(item=>{
+   if(key==='playlists'){
+    if(!idOk(item?.id))throw error(400,'Identifiant de playlist invalide.');
+    return {id:item.id,value:item.value==null?null:playlist(item.value),previous:item.previous?playlist(item.previous):null};
+   }
+   const ref=reference(item?.track);
+   if(!ref)throw error(400,'Morceau synchronisé invalide.');
+   return {id:trackKey(ref),track:ref,remove:item.remove===true};
+  });
+ }
+ if(input.preferences&&typeof input.preferences==='object'){
+  output.preferences=Object.fromEntries(Object.entries(input.preferences).filter(([key,value])=>own(preferenceValues,key)&&preference(key,value)));
+ }
+ return output;
+}
+function mergeState(state,diff,now){
+ if(!diff)return false;
+ let updated=false;
+ const assign=(collection,key,value)=>{
+  if(value===null){if(own(collection,key)){delete collection[key];updated=true;}return;}
+  if(JSON.stringify(collection[key])!==JSON.stringify(value)){collection[key]=value;updated=true;}
+ };
+ for(const {id,track,remove} of diff.favorites||[])assign(state.favorites,id,remove?null:track);
+ for(const {id,value,previous} of diff.playlists||[]){
+  const current=state.playlists[id];
+  if(!value||!current||!previous){assign(state.playlists,id,value);continue;}
+  const baseKeys=new Set(previous.tracks.map(trackKey));
+  const nextKeys=new Set(value.tracks.map(trackKey));
+  const removed=new Set([...baseKeys].filter(key=>!nextKeys.has(key)));
+  const kept=new Set(current.tracks.map(trackKey));
+  const rearranged=JSON.stringify(previous.tracks.map(trackKey))!==JSON.stringify(value.tracks.map(trackKey));
+  const ordered=rearranged?value.tracks.filter(ref=>!baseKeys.has(trackKey(ref))||kept.has(trackKey(ref))):current.tracks;
+  const seen=new Set(ordered.map(trackKey));
+  const added=current.tracks.filter(ref=>!seen.has(trackKey(ref))&&!removed.has(trackKey(ref)));
+  assign(state.playlists,id,{name:value.name!==previous.name?value.name:current.name,
+   cover:value.cover!==previous.cover?value.cover:current.cover,tracks:[...ordered,...added].slice(0,500)});
+ }
+ for(const {id,track,remove} of [...(diff.history||[])].reverse())assign(state.history,id,remove?null:{track,at:now,sequence:++state.historyClock});
+ for(const [key,value] of Object.entries(diff.preferences||{}))assign(state.preferences,key,value);
+ if(Object.keys(state.favorites).length>3000||Object.keys(state.playlists).length>300||JSON.stringify(state).length>2_500_000)
+  throw error(413,'Limite Connect atteinte pour les favoris ou playlists.');
+ const history=Object.entries(state.history).sort((a,b)=>b[1].sequence-a[1].sequence);
+ for(const [id] of history.slice(200))delete state.history[id];
+ if(updated)state.revision++;
+ return updated;
+}
+function snapshot(input,now){
+ if(!input||typeof input!=='object')return null;
+ const track=reference(input.track);
+ return {track,position:Number.isFinite(input.position)?Math.max(0,Math.min(input.position,86400)):0,
+  paused:input.paused!==false||!track,queue:cleanedQueue(input.queue||[]),
+  volume:Number.isFinite(input.volume)?Math.max(0,Math.min(input.volume,1)):null,volumeSupported:input.volumeSupported===true,at:now};
+}
+function enqueue(doc,target,kind,value,now){
+ const pending=doc.commands.filter(command=>command.target===target);
+ if(pending.length>=24)throw error(429,'Trop de commandes en attente.');
+ const command={id:crypto.randomUUID(),target,kind,value,expires:now+COMMAND_TTL};
+ doc.commands.push(command);
+ return command;
+}
+function activeDevices(doc,now){
+ return Object.values(doc.devices).map(({id,name,type,lastSeen,volumeSupported})=>({id,name,type,lastSeen,volumeSupported,online:now-lastSeen<DEVICE_ALIVE}));
+}
+function sweep(doc,now){
+ doc.commands=doc.commands.filter(command=>command.expires>now);
+ if(doc.transfer&&doc.transfer.expires<=now){doc.transfer=null;doc.feedback='Le transfert a expiré.';}
+}
+function digestEqual(a,b){
+ return typeof a==='string'&&typeof b==='string'&&a.length===b.length&&crypto.timingSafeEqual(Buffer.from(a),Buffer.from(b));
+}
+function safeMaps(doc){
+ for(const key of ['devices'])doc[key]=Object.assign(map(),doc[key]);
+ for(const key of ['favorites','playlists','history','preferences'])doc.state[key]=Object.assign(map(),doc.state[key]);
+ return doc;
+}
+
+module.exports=function mountConnect(app,express,{db,publicMode}){
+ const url=process.env.SPICIFY_DATABASE_URL;
+ let site;
+ try{const parsed=new URL(process.env.SPICIFY_CONNECT_ORIGIN||process.env.SPICIFY_PUBLIC_ORIGIN);if(parsed.protocol==='https:')site=parsed;}catch{}
+ const enabled=!publicMode||Boolean(url&&site);
+ let pool,initialized;
+ if(publicMode&&enabled){
+  const {Pool}=require('pg');
+  pool=new Pool({connectionString:url,max:5,connectionTimeoutMillis:5000});
+  pool.on('error',()=>console.error('Connexion PostgreSQL Connect interrompue.'));
+ }else if(!publicMode)db.exec('CREATE TABLE IF NOT EXISTS connect_accounts (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, data TEXT NOT NULL)');
+ async function ensure(){
+  if(!pool)return;
+  initialized ||= pool.query('CREATE TABLE IF NOT EXISTS spicify_connect_accounts (id text PRIMARY KEY, username text UNIQUE NOT NULL, data jsonb NOT NULL)')
+    .catch(failure=>{initialized=null;throw failure;});
+  await initialized;
+ }
+ async function byName(username){
+  if(pool){await ensure();return (await pool.query('SELECT id,data FROM spicify_connect_accounts WHERE username=$1',[username])).rows[0];}
+  const row=db.prepare('SELECT id,data FROM connect_accounts WHERE username=?').get(username);
+  return row?{id:row.id,data:JSON.parse(row.data)}:null;
+ }
+ async function create(id,username,doc){
+  if(pool){await ensure();return (await pool.query('INSERT INTO spicify_connect_accounts(id,username,data) VALUES($1,$2,$3) ON CONFLICT(username) DO NOTHING',[id,username,JSON.stringify(doc)])).rowCount>0;}
+  return Boolean(db.prepare('INSERT OR IGNORE INTO connect_accounts(id,username,data) VALUES(?,?,?)').run(id,username,JSON.stringify(doc)).changes);
+ }
+ async function mutate(id,action){
+  if(!pool)return db.transaction(()=>{
+   const row=db.prepare('SELECT data FROM connect_accounts WHERE id=?').get(id);
+   if(!row)throw error(401,'Session Connect invalide.');
+   const doc=safeMaps(JSON.parse(row.data));const result=action(doc);
+   db.prepare('UPDATE connect_accounts SET data=? WHERE id=?').run(JSON.stringify(doc),id);
+   return result;
+  })();
+  await ensure();
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   const row=(await client.query('SELECT data FROM spicify_connect_accounts WHERE id=$1 FOR UPDATE',[id])).rows[0];
+   if(!row)throw error(401,'Session Connect invalide.');
+   const doc=safeMaps(row.data);const result=action(doc);
+   await client.query('UPDATE spicify_connect_accounts SET data=$1 WHERE id=$2',[JSON.stringify(doc),id]);
+   await client.query('COMMIT');return result;
+  }catch(failure){await client.query('ROLLBACK').catch(()=>{});throw failure;}
+  finally{client.release();}
+ }
+ function authenticate(req,action){
+  const token=/^Bearer ([\da-f-]{36})\.([A-Za-z0-9_-]{43})$/i.exec(req.get('authorization')||'');
+  if(!token)throw error(401,'Connecte-toi à Spicify Connect.');
+  const digest=hash(token[2]),now=Date.now();
+  return mutate(token[1],doc=>{
+   const device=Object.values(doc.devices).find(item=>digestEqual(item.token,digest)&&item.expires>now);
+   if(!device)throw error(401,'Session Connect expirée ou appareil déconnecté.');
+   sweep(doc,now);return action(doc,device,now);
+  });
+ }
+ function createDevice(doc,id,input){
+  const now=Date.now();
+  const type=['iphone','windows','android','web'].includes(input?.type)?input.type:'web';
+  const existing=idOk(input?.deviceId)?doc.devices[input.deviceId]:null;
+  if(!existing&&Object.keys(doc.devices).length>=15)throw error(409,'Déconnecte un ancien appareil avant d’en ajouter un autre.');
+  const value=crypto.randomBytes(32).toString('base64url');
+  const deviceId=existing?.id||crypto.randomUUID();
+  doc.devices[deviceId]={id:deviceId,name:asText(input?.deviceName,48)||existing?.name||type,type,lastSeen:now,
+   token:hash(value),expires:now+SESSION,volumeSupported:false};
+  if(!doc.activeDevice)doc.activeDevice=deviceId;
+  return {token:id+'.'+value,deviceId,username:doc.username};
+ }
+ const router=express.Router();
+ router.use((req,res,next)=>{
+  res.set('Cache-Control','no-store');res.vary('Origin');
+  const origin=req.get('origin');
+  const host=req.get('host');
+  if(publicMode){
+   if(!enabled)return res.status(503).json({error:'Spicify Connect attend PostgreSQL et l’adresse HTTPS du site.'});
+   if(host!==site.host||req.get('x-forwarded-proto')!=='https')return res.sendStatus(403);
+   // WebView2 uses a fixed local origin. Connect uses a Bearer token and no cookies.
+   if(origin==='http://127.0.0.1:3005'){
+    res.set('Access-Control-Allow-Origin',origin);
+    res.set('Access-Control-Allow-Methods','POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers','Content-Type, Authorization');
+    res.set('Access-Control-Max-Age','600');
+   }else if(origin&&origin!==site.origin)return res.sendStatus(403);
+  }else if(!['127.0.0.1:'+req.socket.localPort,'localhost:'+req.socket.localPort].includes(host)||origin&&origin!=='http://'+host)return res.sendStatus(403);
+  if(req.method==='OPTIONS')return res.sendStatus(204);
+  if(req.method!=='GET'&&(req.method!=='POST'||!req.is('application/json')))return res.sendStatus(415);
+  next();
+ });
+ router.use(express.json({limit:'3mb'}));
+ const wrap=handler=>(req,res)=>Promise.resolve().then(()=>handler(req,res)).catch(failure=>{
+  if(failure.connect)return res.status(failure.status).json({error:failure.message});
+  res.status(503).json({error:'Spicify Connect est temporairement indisponible.'});
+ });
+ const authLimit=rateLimit({windowMs:15*60000,limit:30,keyGenerator:()=> 'connect',standardHeaders:false,legacyHeaders:false,
+  validate:{xForwardedForHeader:false},handler:(req,res)=>res.status(429).json({error:'Trop de tentatives. Réessaie plus tard.'})});
+ router.get('/status',(req,res)=>res.json({enabled,cloud:Boolean(pool)}));
+ router.post('/register',authLimit,wrap(async(req,res)=>{
+  const username=asText(req.body?.username,36).toLowerCase();
+  const password=req.body?.password;
+  if(!/^[a-z0-9][a-z0-9._-]{2,35}$/.test(username)||typeof password!=='string'||password.length<12||password.length>160)
+   throw error(400,'Choisis un identifiant de 3 à 36 caractères et un mot de passe de 12 caractères minimum.');
+  const id=crypto.randomUUID(),salt=crypto.randomBytes(16).toString('hex');
+  const derived=(await scrypt(password,salt,64)).toString('hex');
+  const doc={username,salt,derived,devices:map(),commands:[],activeDevice:null,playback:null,transfer:null,
+    state:{revision:0,historyClock:0,favorites:map(),playlists:map(),history:map(),preferences:map()}};
+  const credentials=createDevice(doc,id,req.body);
+  if(!await create(id,username,doc))throw error(409,'Cet identifiant est déjà pris.');
+  res.status(201).json(credentials);
+ }));
+ router.post('/login',authLimit,wrap(async(req,res)=>{
+  const username=asText(req.body?.username,36).toLowerCase(),password=req.body?.password;
+  const account=await byName(username);
+  if(typeof password!=='string'||!password||password.length>160)throw error(401,'Identifiant ou mot de passe incorrect.');
+  const candidate=(await scrypt(password,account?.data.salt||'dummy-connect-salt',64)).toString('hex');
+  if(!account||!digestEqual(candidate,account.data.derived))throw error(401,'Identifiant ou mot de passe incorrect.');
+  const credentials=await mutate(account.id,doc=>createDevice(doc,account.id,req.body));
+  res.json(credentials);
+ }));
+ router.post('/sync',wrap(async(req,res)=>{
+  const diff=changes(req.body?.changes),acks=Array.isArray(req.body?.acks)?req.body.acks.slice(0,24):[];
+  const result=await authenticate(req,(doc,device,now)=>{
+   device.lastSeen=now;
+   const playback=snapshot(req.body?.playback,now);
+   if(playback)device.volumeSupported=playback.volumeSupported;
+   for(const ack of acks){
+    const command=doc.commands.find(item=>item.id===ack?.id&&item.target===device.id);
+    if(!command)continue;
+    doc.commands=doc.commands.filter(item=>item.id!==command.id);
+    const success=ack.ok===true;
+    if(command.kind==='transfer'&&doc.transfer?.id===command.id){
+     const old=doc.transfer.source;doc.transfer=null;
+     if(success){
+      doc.activeDevice=device.id;doc.playback=playback;
+      if(old&&old!==device.id&&doc.devices[old]){
+       doc.commands=doc.commands.filter(item=>item.target!==old);
+       enqueue(doc,old,'pause',null,now);
+      }
+      doc.feedback='Lecture transférée.';
+     }else doc.feedback='Le transfert n’a pas abouti. La lecture source a été conservée.';
+    }else if(!success)doc.feedback=asText(ack.reason,160)||'Commande non exécutée.';
+   }
+   if(!doc.activeDevice)doc.activeDevice=device.id;
+   if(doc.activeDevice===device.id&&playback&&(playback.track||!doc.playback?.track))doc.playback=playback;
+   const patchId=idOk(req.body?.patchId)?req.body.patchId:null;
+   if(!patchId||device.lastPatch!==patchId){
+    mergeState(doc.state,diff,now);
+    if(patchId)device.lastPatch=patchId;
+   }
+   return {
+    username:doc.username,self:device.id,devices:activeDevices(doc,now),activeDevice:doc.activeDevice,
+    playback:doc.playback,feedback:doc.feedback||'',transfer:doc.transfer?{target:doc.transfer.target,expires:doc.transfer.expires}:null,
+    revision:doc.state.revision,
+    state:Number(req.body?.revision)===doc.state.revision?null:doc.state,
+    commands:doc.commands.filter(command=>command.target===device.id)
+   };
+  });
+  res.json(result);
+ }));
+ router.post('/device',wrap(async(req,res)=>{
+  const input=req.body||{};
+  const result=await authenticate(req,(doc,self,now)=>{
+   const target=idOk(input.target)&&doc.devices[input.target];
+   if(!target)throw error(404,'Appareil introuvable.');
+   if(input.action==='rename'){
+    const name=asText(input.name,48);if(!name)throw error(400,'Donne un nom à cet appareil.');
+    target.name=name;
+   }else if(input.action==='disconnect'){
+    delete doc.devices[target.id];
+    doc.commands=doc.commands.filter(command=>command.target!==target.id);
+    if(doc.transfer?.target===target.id||doc.transfer?.source===target.id)doc.transfer=null;
+    if(doc.activeDevice===target.id){doc.activeDevice=null;doc.playback=null;}
+   }else if(input.action==='select'){
+    if(now-target.lastSeen>=DEVICE_ALIVE)throw error(409,'Cet appareil est hors ligne.');
+    if(doc.transfer)throw error(409,'Attends la fin du transfert de lecture.');
+    if(doc.activeDevice!==target.id){doc.activeDevice=target.id;}
+   }else throw error(400,'Action inconnue.');
+   return {ok:true,self:self.id};
+  });
+  res.json(result);
+ }));
+ router.post('/command',wrap(async(req,res)=>{
+  const input=req.body||{};
+  res.json(await authenticate(req,(doc,self,now)=>{
+   const target=idOk(input.target)&&doc.devices[input.target];
+   if(!target||now-target.lastSeen>=DEVICE_ALIVE)throw error(409,'Appareil hors ligne. Garde Spicify ouvert sur cet appareil.');
+   const kind=input.kind;
+   if(kind==='transfer'){
+    if(doc.transfer)throw error(409,'Un transfert est déjà en cours.');
+    if(!doc.playback?.track||target.id===doc.activeDevice)throw error(409,'Choisis un autre appareil après avoir lancé un titre.');
+    const source=doc.devices[doc.activeDevice];
+    if(!source || now-source.lastSeen>=DEVICE_ALIVE)throw error(409,'L’appareil de lecture est hors ligne.');
+    const media={...doc.playback};
+    if(!media.paused)media.position=Math.min(media.track.duration||86400,media.position+Math.max(0,now-media.at)/1000);
+    const item=enqueue(doc,target.id,kind,media,now);
+    doc.transfer={id:item.id,target:target.id,source:source.id,expires:item.expires};
+    doc.feedback='Transfert en attente de l’appareil cible.';
+   }else{
+    if(target.id!==doc.activeDevice)throw error(409,'Choisis d’abord l’appareil actif.');
+    if(!['play','pause','next','prev','seek','volume','queue','resume'].includes(kind))throw error(400,'Commande inconnue.');
+    let value=null;
+    if(kind==='seek'||kind==='volume'){
+     if(!Number.isFinite(input.value))throw error(400,'Valeur de commande invalide.');
+     if(kind==='volume'&&!target.volumeSupported)throw error(409,'Cet appareil ne permet pas de régler le volume à distance.');
+     value=Math.max(0,Math.min(input.value,kind==='seek'?86400:1));
+    }
+    if(kind==='queue')value=cleanedQueue(input.value);
+    if(kind==='resume'){if(!doc.playback?.track)throw error(409,'Aucun titre à reprendre.');value={...doc.playback,paused:false};}
+    enqueue(doc,target.id,kind,value,now);doc.feedback='';
+   }
+   return {ok:true};
+  }));
+ }));
+ app.use('/api/connect',router);
+ return enabled;
+};

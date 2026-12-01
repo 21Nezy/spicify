@@ -8,6 +8,7 @@
   function parse(file, text) {
     if (/\.json$/i.test(file.name)) {
       const data = JSON.parse(text);
+      if (data?.format === 'spicify-playlist' && data.version === 1 && Array.isArray(data.tracks)) return [{name:data.name,rows:data.tracks.slice(0,500)}];
       if (!Array.isArray(data?.playlists)) throw new Error('Ce fichier JSON ne contient pas de playlists Spotify.');
       return data.playlists.map(list => ({
         name: list.name, rows: (list.items || []).map(item => {
@@ -32,7 +33,9 @@
   function match(row) {
     const title = key(row.title), artist = key(row.artist);
     const labels = [key(row.label), key(row.fileName)].filter(Boolean);
-    const matches = catalogue.filter(track => {
+    const library=tracks();
+    if (row.id && library.some(track=>track.id===row.id)) return row.id;
+    const matches = library.filter(track => {
       const name = key(track.title), performer = key(track.artist);
       if (title) return name === title && (!artist || performer === artist || performer.startsWith(artist + ' '));
       return labels.some(label => [name, name + ' ' + performer, performer + ' ' + name].includes(label));
@@ -45,7 +48,7 @@
   form.onsubmit = async event => {
     event.preventDefault();
     const file = $('playlist-file').files[0];
-    if (!file || !window.privateApiReady) {
+    if (!file) {
       status.textContent = 'Connecte-toi à Spicify pour importer une playlist.';
       return;
     }
@@ -67,7 +70,9 @@
         }
         if (!ids.size) continue;
         const name = String(list.name || '').trim().slice(0, 80) || 'Playlist importée';
-        const result = await api('/api/playlists', {method:'POST',body:JSON.stringify({name,ids:[...ids]})});
+        const result = window.privateApiReady && !window.spicifyConnectActive && [...ids].every(id=>catalogue.some(track=>track.id===id))
+          ? await api('/api/playlists', {method:'POST',body:JSON.stringify({name,ids:[...ids]})})
+          : {id:'playlist-'+crypto.randomUUID(),name,ids:[...ids]};
         playlists.push(result);
         view = result.id;
         created++;

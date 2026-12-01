@@ -1,7 +1,7 @@
 (() => {
   const key = 'recap-days';
-  const dateFormat = new Intl.DateTimeFormat('fr', {dateStyle:'medium'});
-  const numberFormat = new Intl.NumberFormat('fr');
+  const dateFormat = new Intl.DateTimeFormat(uiLanguage, {dateStyle:'medium'});
+  const numberFormat = new Intl.NumberFormat(uiLanguage);
   const dialog = $('recap');
   let sample = null;
   let pending = Object.create(null);
@@ -80,10 +80,10 @@
     for (const {label, plays} of [...items].filter(item => item.plays > 0)
       .sort((a,b) => b.plays - a.plays || a.label.localeCompare(b.label,'fr')).slice(0,5)) {
       const row = element('li','', '');
-      row.append(element('span','',label),element('small','',numberFormat.format(plays) + (plays === 1 ? ' écoute' : ' écoutes')));
+      row.append(element('span','',label),element('small','',numberFormat.format(plays) + (plays === 1 ? t(' écoute') : t(' écoutes'))));
       list.append(row);
     }
-    if (!list.children.length) list.append(element('li','recap-empty','Aucune écoute sur cette période.'));
+    if (!list.children.length) list.append(element('li','recap-empty',t('Aucune écoute sur cette période.')));
   }
 
   function renderRecap() {
@@ -120,7 +120,7 @@
     }
     $('recap-dates').textContent = dateFormat.formatRange(start,now);
     $('recap-time').textContent = durationLabel(total);
-    $('recap-status').textContent = storageError ? 'Le navigateur n’a pas pu enregistrer les dernières écoutes.' : 'Écoutes mesurées depuis l’ajout du récap, dans ce navigateur.';
+    $('recap-status').textContent = storageError ? t('Le navigateur n’a pas pu enregistrer les dernières écoutes.') : t('Écoutes mesurées depuis l’ajout du récap, dans ce navigateur.');
     ranks('recap-artists',artists.values());
     ranks('recap-tracks',titles.values());
   }

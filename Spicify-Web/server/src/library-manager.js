@@ -1,0 +1,355 @@
+const fs=require('node:fs');
+const path=require('node:path');
+const os=require('node:os');
+const crypto=require('node:crypto');
+const {Transform}=require('node:stream');
+const {pipeline}=require('node:stream/promises');
+const {rateLimit}=require('express-rate-limit');
+const mm=require('music-metadata');
+
+function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile}){
+ const maxFile=64*1024*1024, coverLimit=1024*1024;
+ const localFiles=path.join(MUSIC_DIR,'_spicify-managed');
+ const localArt=path.join(DATA_DIR,'artwork','managed');
+ const quota=Number(process.env.SPICIFY_LIBRARY_QUOTA_BYTES)||8_000_000_000;
+ let site;
+ try{const parsed=new URL(process.env.SPICIFY_PUBLIC_ORIGIN);if(parsed.protocol==='https:')site=parsed;}catch{}
+ const password=process.env.SPICIFY_ADMIN_PASSWORD||'';
+ const secret=process.env.SPICIFY_ADMIN_SECRET||'';
+ const bucket=process.env.SPICIFY_R2_BUCKET;
+ const account=process.env.SPICIFY_R2_ACCOUNT_ID;
+ const cloud=Boolean(publicMode && site && password.length>=16 && secret.length>=32 && bucket &&
+  /^[a-f0-9]{32}$/i.test(account||'') && process.env.SPICIFY_R2_ACCESS_KEY_ID && process.env.SPICIFY_R2_SECRET_ACCESS_KEY && process.env.SPICIFY_DATABASE_URL);
+ let pool,r2,commands;
+ if(cloud){
+  const {Pool}=require('pg');
+  commands=require('@aws-sdk/client-s3');
+  pool=new Pool({connectionString:process.env.SPICIFY_DATABASE_URL,max:3,connectionTimeoutMillis:5000});
+  pool.on('error',()=>console.error('Connexion de stockage PostgreSQL interrompue.'));
+  r2=new commands.S3Client({region:'auto',endpoint:'https://'+account+'.r2.cloudflarestorage.com',
+   credentials:{accessKeyId:process.env.SPICIFY_R2_ACCESS_KEY_ID,secretAccessKey:process.env.SPICIFY_R2_SECRET_ACCESS_KEY},
+   requestChecksumCalculation:'WHEN_REQUIRED',responseChecksumValidation:'WHEN_REQUIRED'});
+ }
+ if(!publicMode)db.exec('CREATE TABLE IF NOT EXISTS managed_library (id TEXT PRIMARY KEY, digest TEXT UNIQUE, data TEXT NOT NULL)');
+ let initialized;
+ async function ready(){
+  if(!cloud)return;
+  if(!initialized){
+   initialized=pool.query('CREATE TABLE IF NOT EXISTS spicify_managed_library (id text PRIMARY KEY, digest text UNIQUE, data jsonb NOT NULL)')
+    .catch(error=>{initialized=null;throw error;});
+  }
+  await initialized;
+ }
+ const fail=(status,message)=>Object.assign(new Error(message),{status,library:true});
+ const requestOrigin=req=>{
+  if(publicMode)return cloud && req.get('host')===site.host && req.get('x-forwarded-proto')==='https' ? site.origin : null;
+  const host=req.get('host'), port=req.socket.localPort;
+  return ['localhost:'+port,'127.0.0.1:'+port].includes(host)?'http://'+host:null;
+ };
+ const signature=value=>crypto.createHmac('sha256',secret).update(value).digest('base64url');
+ const equal=(a,b)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y);};
+ function authorized(req){
+  if(!requestOrigin(req))return false;
+  if(!publicMode)return req.get('x-spicify-local')==='1';
+  const token=(req.get('cookie')||'').split(';').map(value=>value.trim()).find(value=>value.startsWith('__Host-spicify-admin='))?.split('=')[1]||'';
+  const parts=token.split('.');
+  return parts.length===3&&/^\d{13}$/.test(parts[0])&&Number(parts[0])>Date.now()&&equal(signature(parts[0]+'.'+parts[1]),parts[2]);
+ }
+ const loginLimiter=rateLimit({windowMs:15*60000,limit:12,keyGenerator:()=> 'library',standardHeaders:false,legacyHeaders:false,
+  validate:{xForwardedForHeader:false},handler:(req,res)=>res.status(429).json({error:'Trop de tentatives. Réessaie dans 15 minutes.'})});
+ async function records(client){
+  if(cloud){await ready();return (await (client||pool).query('SELECT data FROM spicify_managed_library')).rows.map(row=>row.data);}
+  if(publicMode)return [];
+  return db.prepare('SELECT data FROM managed_library').all().map(row=>JSON.parse(row.data));
+ }
+ async function one(id,client){
+  if(cloud){await ready();return (await (client||pool).query('SELECT data FROM spicify_managed_library WHERE id=$1',[id])).rows[0]?.data;}
+  if(publicMode)return undefined;
+  const row=db.prepare('SELECT data FROM managed_library WHERE id=?').get(id);
+  return row?JSON.parse(row.data):undefined;
+ }
+ async function write(row,client){
+  const data=JSON.stringify(row);
+  if(cloud){
+   await (client||pool).query('INSERT INTO spicify_managed_library(id,digest,data) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET data=excluded.data',[row.id,row.digest||null,data]);
+   return;
+  }
+  db.transaction(()=>{
+   db.prepare('INSERT INTO managed_library(id,digest,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(row.id,row.digest||null,data);
+   if(row.managed)db.prepare('INSERT OR IGNORE INTO tracks(id,file_path,title,artist,album,duration,mime,mtime,size) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(row.id,path.join(localFiles,row.audio),row.title,row.artist,row.album,row.duration,row.mime,0,row.size);
+  })();
+ }
+ let pending=Promise.resolve();
+ function transaction(work){
+  if(cloud)return (async()=>{
+   await ready();
+   const client=await pool.connect();
+   try{
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('spicify-managed-library'))");
+    const result=await work(client);
+    await client.query('COMMIT');
+    return result;
+   }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
+   finally{client.release();}
+  })();
+  const next=pending.then(()=>work(null));
+  pending=next.catch(()=>{});
+  return next;
+ }
+ function usage(rows){
+  return rows.reduce((total,row)=>total+(row.managed?row.size:0)+(row.coverSize||0),0);
+ }
+ function cleanText(value,max=200){return typeof value==='string'?value.trim().slice(0,max):'';}
+ function validateEdits(input){
+  const title=cleanText(input?.title);
+  if(!title)throw fail(400,'Le titre est requis.');
+  const year=input.year===''||input.year==null?null:Number(input.year);
+  if(year!==null&&(!Number.isInteger(year)||year<1||year>9999))throw fail(400,'Année invalide.');
+  return {title,artist:cleanText(input.artist),album:cleanText(input.album),genre:cleanText(input.genre),year};
+ }
+ function photo(buffer){
+  if(!Buffer.isBuffer(buffer)&&!ArrayBuffer.isView(buffer))return null;
+  const data=Buffer.from(buffer);
+  if(data.length<16||data.length>coverLimit)return null;
+  if(data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return {data,ext:'.png',mime:'image/png'};
+  if(data[0]===255&&data[1]===216&&data[2]===255)return {data,ext:'.jpg',mime:'image/jpeg'};
+  return null;
+ }
+ async function storeObject(kind,key,body,size,mime){
+  if(cloud){
+   await r2.send(new commands.PutObjectCommand({Bucket:bucket,Key:'spicify/'+kind+'/'+key,Body:body,ContentLength:size,ContentType:mime}));
+   return;
+  }
+  const folder=kind==='audio'?localFiles:localArt;
+  await fs.promises.mkdir(folder,{recursive:true});
+  if(Buffer.isBuffer(body))await fs.promises.writeFile(path.join(folder,key),body,{flag:'wx'});
+  else await pipeline(body,fs.createWriteStream(path.join(folder,key),{flags:'wx'}));
+ }
+ async function removeObject(kind,key){
+  if(!key)return;
+  if(cloud)await r2.send(new commands.DeleteObjectCommand({Bucket:bucket,Key:'spicify/'+kind+'/'+key}));
+  else await fs.promises.unlink(path.join(kind==='audio'?localFiles:localArt,key));
+ }
+ function packed(row,base){
+  return { ...(base ? publicTrack(base) : {id:row.id,title:row.title,artist:row.artist,album:row.album,
+    filename:row.filename,duration:row.duration,size:row.size,addedAt:row.addedAt,local:false,
+    url:'/api/tracks/'+encodeURIComponent(row.id)+'/stream'}),
+   ...(row.fields||{}), mime:row.mime||base?.mime, genre:row.fields?.genre??row.genre??'',year:row.fields?.year??row.year??null,
+   artwork:row.cover?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork?v='+row.cover:
+    row.cover===null?null:base?.artwork?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork':null,
+   managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived) };
+ }
+ async function list(admin=false){
+  const overrides=new Map((await records()).map(row=>[row.id,row]));
+  const output=[];
+  for(const base of db.prepare('SELECT * FROM tracks').all()){
+   const row=overrides.get(base.id)||{id:base.id};
+   overrides.delete(base.id);
+   if(!admin&&(row.archived||publicMode&&row.published===false))continue;
+   output.push(packed(row,row.managed?null:base));
+  }
+  for(const row of overrides.values()){
+   if(row.managed&&(admin||!row.archived&&(!publicMode||row.published!==false)))output.push(packed(row));
+  }
+  return output.sort((a,b)=>a.artist.localeCompare(b.artist)||a.album.localeCompare(b.album)||a.title.localeCompare(b.title));
+ }
+ async function duplicate(baseRows,size,digest){
+  if(baseRows.some(row=>row.digest===digest))return true;
+  const matches=db.prepare('SELECT file_path FROM tracks WHERE size=?').all(size);
+  const root=await fs.promises.realpath(MUSIC_DIR);
+  for(const row of matches){
+   try{
+    const file=await fs.promises.realpath(row.file_path);
+    const relative=path.relative(root,file);
+    if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))continue;
+    const hash=crypto.createHash('sha256');
+    for await(const chunk of fs.createReadStream(file))hash.update(chunk);
+    if(hash.digest('hex')===digest)return true;
+   }catch{}
+  }
+  return false;
+ }
+ async function receive(req,filename){
+  const length=Number(req.get('content-length'));
+  if(!Number.isInteger(length)||length<1)throw fail(411,'Taille du fichier requise.');
+  if(length>maxFile)throw fail(413,'Fichier trop volumineux. Maximum 64 Mio.');
+  let size=0;
+  const hash=crypto.createHash('sha256');
+  const limit=new Transform({transform(chunk,encoding,callback){
+   size+=chunk.length;
+   if(size>maxFile){callback(fail(413,'Fichier trop volumineux.'));return;}
+   hash.update(chunk);callback(null,chunk);
+  }});
+  await pipeline(req,limit,fs.createWriteStream(filename,{flags:'wx'}));
+  if(size!==length)throw fail(400,'Transfert incomplet.');
+  return {size,digest:hash.digest('hex')};
+ }
+ async function upload(req){
+  let filename;
+  try{filename=path.basename(decodeURIComponent(req.get('x-spicify-filename')||'')).slice(0,240);}catch{}
+  const extension=path.extname(filename||'').toLowerCase();
+  if(!AUDIO_EXT.has(extension))throw fail(415,'Format audio non accepté.');
+  const temp=await fs.promises.mkdtemp(path.join(os.tmpdir(),'spicify-audio-'));
+  const file=path.join(temp,'upload'+extension);
+  try{
+   const {size,digest}=await receive(req,file);
+   let metadata;
+   try{metadata=await mm.parseFile(file,{duration:true});}catch{throw fail(422,'Fichier audio invalide.');}
+   const {format,common}=metadata;
+   if(!format.codec||!Number.isFinite(format.duration)||format.duration<=0||!format.sampleRate||!format.numberOfChannels)throw fail(422,'Fichier audio invalide.');
+   const picture=photo(common.picture?.[0]?.data);
+   const id=crypto.randomUUID();
+   const audio=id+extension;
+   const cover=picture?id+picture.ext:null;
+   const row={id,managed:true,published:!publicMode,archived:false,digest,audio,cover,coverSize:picture?.data.length||0,
+    coverMime:picture?.mime,filename,title:cleanText(common.title)||path.basename(filename,extension),artist:cleanText(common.artist||common.albumartist)||'Artiste inconnu',
+    album:cleanText(common.album),genre:cleanText(common.genre?.join(', ')),year:common.year||null,
+    mime:mimeFor(file),duration:format.duration,size,addedAt:new Date().toISOString(),
+    technical:{format:format.container,codec:format.codec,bitrate:format.bitrate,sampleRate:format.sampleRate,
+     channels:format.numberOfChannels,bits:format.bitsPerSample,lossless:format.lossless,replayGain:common.replaygain_track_gain?.dB}};
+   let audioStored=false,coverStored=false,written=false;
+   try{
+    await transaction(async client=>{
+     const rows=await records(client);
+     if(await duplicate(rows,size,digest))throw fail(409,'Ce fichier existe déjà dans la bibliothèque.');
+     if(usage(rows)+size+row.coverSize>quota)throw fail(413,'Quota Spicify atteint.');
+     await storeObject('audio',audio,fs.createReadStream(file),size,row.mime);audioStored=true;
+     if(picture){await storeObject('covers',cover,picture.data,row.coverSize,row.coverMime);coverStored=true;}
+     await write(row,client);written=true;
+    });
+   }catch(error){
+    if(!written){
+     if(audioStored)await removeObject('audio',audio).catch(()=>{});
+     if(coverStored)await removeObject('covers',cover).catch(()=>{});
+    }
+    throw error;
+   }
+   return packed(row);
+  }finally{await fs.promises.rm(temp,{recursive:true,force:true}).catch(()=>{});}
+ }
+ async function sendObject(req,res,kind,key,mime){
+  if(!cloud){
+   res.type(mime);
+   return sendPrivateFile(res,path.join(kind==='audio'?localFiles:localArt,key),kind==='audio'?localFiles:localArt,{'Cache-Control':'private, no-store'});
+  }
+  const range=req.get('range');
+  if(range&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(range))return res.sendStatus(416);
+  const command=req.method==='HEAD'?commands.HeadObjectCommand:commands.GetObjectCommand;
+  const data=await r2.send(new command({Bucket:bucket,Key:'spicify/'+kind+'/'+key,Range:range}));
+  res.type(mime);
+  res.set('Cache-Control','private, no-store');
+  res.set('Accept-Ranges','bytes');
+  if(data.ContentLength!=null)res.set('Content-Length',String(data.ContentLength));
+  if(data.ContentRange)res.set('Content-Range',data.ContentRange);
+  res.status(data.ContentRange?206:200);
+  if(req.method==='HEAD')return res.end();
+  await pipeline(data.Body,res);
+ }
+ async function media(req,res,next){
+  if(!['GET','HEAD'].includes(req.method))return next();
+  const row=await one(req.params.id);
+  if(!row)return next();
+  if(row.archived||publicMode&&row.published===false&&!authorized(req))return res.sendStatus(404);
+  if(req.params.kind==='artwork'){
+   if(row.cover)return sendObject(req,res,'covers',row.cover,row.coverMime);
+   if(row.cover===null)return res.sendStatus(404);
+  }
+  if(!row.managed)return next();
+  if(req.params.kind==='stream'){
+   res.set('X-Spicify-Quality','original');
+   return sendObject(req,res,'audio',row.audio,row.mime);
+  }
+  if(req.params.kind==='audio-info')return res.json({...row.technical,mime:row.mime,size:row.size,duration:row.duration,
+    encoding:'original',qualities:row.technical?.lossless?['flac']:[]});
+  return res.json({lines:[]});
+ }
+ function safe(handler){
+  return (req,res,next)=>Promise.resolve(handler(req,res,next)).catch(error=>{
+   if(res.headersSent){res.destroy();return;}
+   if(error.library)return res.status(error.status).json({error:error.message});
+   if(error.name==='InvalidRange')return res.sendStatus(416);
+   return res.status(503).json({error:'Stockage indisponible. Réessaie plus tard.'});
+  });
+ }
+ function setup(app,express){
+  const router=express.Router();
+  router.use((req,res,next)=>{
+   res.set('Cache-Control','no-store');
+   const origin=requestOrigin(req);
+   if(!origin)return res.status(publicMode&&!cloud?503:403).json({error:publicMode&&!cloud?'Administration en ligne indisponible tant que R2 et PostgreSQL ne sont pas configurés.':'Origine invalide.'});
+   if(!['GET','HEAD'].includes(req.method)&&(req.get('x-spicify-library')!=='1'||req.get('origin')!==origin))
+    return res.status(403).json({error:'Requête refusée.'});
+   next();
+  });
+  const json=express.json({limit:'2mb'});
+  router.get('/session',(req,res)=>res.json({authorized:authorized(req),cloud}));
+  router.post('/login',loginLimiter,json,(req,res)=>{
+   if(!publicMode)return res.json({authorized:true});
+   const value=typeof req.body?.password==='string'&&req.body.password.length<1025?req.body.password:'';
+   const digest=text=>crypto.createHash('sha256').update(text).digest('hex');
+   if(!equal(digest(value),digest(password)))return res.status(401).json({error:'Mot de passe incorrect.'});
+   const ttl=8*3600, token=(Date.now()+ttl*1000)+'.'+crypto.randomBytes(24).toString('base64url');
+   res.cookie('__Host-spicify-admin',token+'.'+signature(token),{secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:ttl*1000});
+   res.json({authorized:true});
+  });
+  router.use((req,res,next)=>authorized(req)?next():res.status(401).json({error:'Connexion administrateur requise.'}));
+  router.post('/logout',(req,res)=>{
+   res.clearCookie('__Host-spicify-admin',{secure:true,httpOnly:true,sameSite:'strict',path:'/'});res.json({ok:true});
+  });
+  router.get('/tracks',safe(async(req,res)=>res.json({tracks:await list(true),quota,used:usage(await records()),cloud})));
+  router.post('/upload',safe(async(req,res)=>res.status(201).json(await upload(req))));
+  router.patch('/tracks/:id',json,safe(async(req,res)=>{
+   const id=req.params.id, input=req.body||{};
+   await transaction(async client=>{
+    const existing=await one(id,client);
+    if(!existing&&!db.prepare('SELECT 1 FROM tracks WHERE id=?').get(id))throw fail(404,'Titre introuvable.');
+    const row=existing||{id};
+    if(input.fields)row.fields=validateEdits(input.fields);
+    if(typeof input.published==='boolean')row.published=input.published;
+    if(typeof input.archived==='boolean')row.archived=input.archived;
+    const oldCover=row.cover;
+    let newCover;
+    if(typeof input.cover==='string'){
+     const match=input.cover.match(/^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/);
+     const image=match&&photo(Buffer.from(match[1],'base64'));
+     if(!image)throw fail(422,'Choisis une image JPEG ou PNG de moins de 1 Mio.');
+     if(usage(await records(client))-(row.coverSize||0)+image.data.length>quota)throw fail(413,'Quota Spicify atteint.');
+     newCover=id+'-'+crypto.randomUUID()+image.ext;
+     await storeObject('covers',newCover,image.data,image.data.length,image.mime);
+     row.cover=newCover;row.coverSize=image.data.length;row.coverMime=image.mime;
+    }else if(input.cover===null){row.cover=null;row.coverSize=0;delete row.coverMime;}
+    try{await write(row,client);}
+    catch(error){if(newCover)await removeObject('covers',newCover).catch(()=>{});throw error;}
+    // Old objects are retained if commit status cannot be established.
+    return {oldCover,row};
+   }).then(({oldCover,row})=>{if(oldCover&&oldCover!==row.cover)return removeObject('covers',oldCover).catch(()=>{});});
+   res.json({ok:true});
+  }));
+  router.get('/metadata',safe(async(req,res)=>{
+   const rows=await records();
+   res.json(rows.map(({id,fields,published,archived,managed,title,artist,album,genre,year})=>({id,fields:fields||(managed?{title,artist,album,genre,year}:undefined),published,archived})));
+  }));
+  router.post('/metadata',json,safe(async(req,res)=>{
+   if(!Array.isArray(req.body)||req.body.length>4000)throw fail(400,'Sauvegarde de métadonnées invalide.');
+   let restored=0;
+   await transaction(async client=>{
+    for(const entry of req.body){
+     if(typeof entry?.id!=='string'||!entry.fields)continue;
+     const existing=await one(entry.id,client);
+     if(!existing&&!db.prepare('SELECT 1 FROM tracks WHERE id=?').get(entry.id))continue;
+     // Merge text only. Publishing or hiding remains a deliberate administration action.
+     const row=existing||{id:entry.id};
+     if(row.fields)continue;
+     row.fields=validateEdits(entry.fields);
+     await write(row,client);restored++;
+    }
+   });
+   res.json({restored});
+  }));
+  app.use('/api/admin/library',router);
+ }
+ return {setup,list,publicAvailable:cloud,media:safe(media)};
+}
+module.exports=libraryManager;
