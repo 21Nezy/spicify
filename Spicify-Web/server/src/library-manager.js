@@ -48,12 +48,17 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
  };
  const signature=value=>crypto.createHmac('sha256',secret).update(value).digest('base64url');
  const equal=(a,b)=>{const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&crypto.timingSafeEqual(x,y);};
+ const sessions=new Map();
+ function adminToken(req){
+  return (req.get('cookie')||'').split(';').map(value=>value.trim()).find(value=>value.startsWith('__Host-spicify-admin='))?.slice('__Host-spicify-admin='.length)||'';
+ }
  function authorized(req){
   if(!requestOrigin(req))return false;
   if(!publicMode)return req.get('x-spicify-local')==='1';
-  const token=(req.get('cookie')||'').split(';').map(value=>value.trim()).find(value=>value.startsWith('__Host-spicify-admin='))?.split('=')[1]||'';
+  const token=adminToken(req);
+  if(token.length!==90)return false;
   const parts=token.split('.');
-  return parts.length===3&&/^\d{13}$/.test(parts[0])&&Number(parts[0])>Date.now()&&equal(signature(parts[0]+'.'+parts[1]),parts[2]);
+  return parts.length===3&&sessions.get(parts[1])>Date.now()&&equal(signature(parts[0]+'.'+parts[1]),parts[2]);
  }
  const loginLimiter=rateLimit({windowMs:15*60000,limit:12,keyGenerator:()=> 'library',standardHeaders:false,legacyHeaders:false,
   validate:{xForwardedForHeader:false},handler:(req,res)=>res.status(429).json({error:'Trop de tentatives. Réessaie dans 15 minutes.'})});
@@ -136,24 +141,63 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   return { ...(base ? publicTrack(base) : {id:row.id,title:row.title,artist:row.artist,album:row.album,
     filename:row.filename,duration:row.duration,size:row.size,addedAt:row.addedAt,local:false,
     url:'/api/tracks/'+encodeURIComponent(row.id)+'/stream'}),
-   ...(row.fields||{}), mime:row.mime||base?.mime, genre:row.fields?.genre??row.genre??'',year:row.fields?.year??row.year??null,
+   ...(row.fields||{}), mime:row.mime||base?.mime, genre:row.fields?.genre??row.genre??base?.genre??'',year:row.fields?.year??row.year??null,
    artwork:row.cover?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork?v='+row.cover:
     row.cover===null?null:base?.artwork?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork':null,
-   managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived) };
+   bpm:row.bpm??base?.bpm,musicalKey:row.musicalKey??base?.musical_key,managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived) };
+ }
+ const duplicateHashes=new Map();
+ async function hideNumberedCopies(rows){
+  const originals=new Map(rows.filter(track=>!track.managed).map(track=>[track.filename,track]));
+  const hidden=new Set();
+  async function digest(track){
+   const file=db.prepare('SELECT file_path FROM tracks WHERE id=?').get(track.id).file_path;
+   const stat=await fs.promises.stat(file);
+   const cached=duplicateHashes.get(file);
+   if(cached?.mtime===stat.mtimeMs&&cached.size===stat.size)return cached.hash;
+   const hash=crypto.createHash('sha256');
+   for await(const chunk of fs.createReadStream(file))hash.update(chunk);
+   const value=hash.digest('hex');
+   if(duplicateHashes.size>=256)duplicateHashes.delete(duplicateHashes.keys().next().value);
+   duplicateHashes.set(file,{mtime:stat.mtimeMs,size:stat.size,hash:value});
+   return value;
+  }
+  for(const copy of rows){
+   const name=copy.filename?.replace(/ \(\d+\)(?=\.[^.]+$)/,'');
+   const original=originals.get(name);
+   if(copy.managed||!original||original.id===copy.id||original.size!==copy.size)continue;
+   try{
+    if(await digest(original)!==await digest(copy))continue;
+    (original.duplicateIds??=[]).push(copy.id);
+    hidden.add(copy.id);
+   }catch(error){if(!['ENOENT','EACCES','EPERM'].includes(error.code))throw error;}
+  }
+  return rows.filter(track=>!hidden.has(track.id));
  }
  async function list(admin=false){
   const overrides=new Map((await records()).map(row=>[row.id,row]));
   const output=[];
+  const root=await fs.promises.realpath(MUSIC_DIR);
   for(const base of db.prepare('SELECT * FROM tracks').all()){
    const row=overrides.get(base.id)||{id:base.id};
    overrides.delete(base.id);
    if(!admin&&(row.archived||publicMode&&row.published===false))continue;
+   if(!admin&&!row.managed){
+    try{
+     const file=fs.realpathSync(base.file_path), relative=path.relative(root,file);
+     if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative)||!fs.statSync(file).isFile())continue;
+    }catch(error){
+     if(['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP'].includes(error.code))continue;
+     throw error;
+    }
+   }
    output.push(packed(row,row.managed?null:base));
   }
   for(const row of overrides.values()){
    if(row.managed&&(admin||!row.archived&&(!publicMode||row.published!==false)))output.push(packed(row));
   }
-  return output.sort((a,b)=>a.artist.localeCompare(b.artist)||a.album.localeCompare(b.album)||a.title.localeCompare(b.title));
+  const visible=admin?output:await hideNumberedCopies(output);
+  return visible.sort((a,b)=>a.artist.localeCompare(b.artist)||a.album.localeCompare(b.album)||a.title.localeCompare(b.title));
  }
  async function duplicate(baseRows,size,digest){
   if(baseRows.some(row=>row.digest===digest))return true;
@@ -204,11 +248,12 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    const audio=id+extension;
    const cover=picture?id+picture.ext:null;
    const row={id,managed:true,published:!publicMode,archived:false,digest,audio,cover,coverSize:picture?.data.length||0,
-    coverMime:picture?.mime,filename,title:cleanText(common.title)||path.basename(filename,extension),artist:cleanText(common.artist||common.albumartist)||'Artiste inconnu',
-    album:cleanText(common.album),genre:cleanText(common.genre?.join(', ')),year:common.year||null,
+    coverMime:picture?.mime,filename,title:cleanText(common.title)||path.basename(filename,extension),artist:cleanText(common.artist||common.albumArtist)||'Artiste inconnu',
+    album:cleanText(common.album),genre:cleanText(common.genres?.join(', ')),year:common.year||null,
+    bpm:Number.isFinite(common.bpm)&&common.bpm>0?common.bpm:null,musicalKey:cleanText(common.key,40)||null,
     mime:mimeFor(file),duration:format.duration,size,addedAt:new Date().toISOString(),
     technical:{format:format.container,codec:format.codec,bitrate:format.bitrate,sampleRate:format.sampleRate,
-     channels:format.numberOfChannels,bits:format.bitsPerSample,lossless:format.lossless,replayGain:common.replaygain_track_gain?.dB}};
+     channels:format.numberOfChannels,bits:format.bitsPerSample,lossless:format.lossless,replayGain:common.replayGainTrackGain?.dB}};
    let audioStored=false,coverStored=false,written=false;
    try{
     await transaction(async client=>{
@@ -290,12 +335,17 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    const value=typeof req.body?.password==='string'&&req.body.password.length<1025?req.body.password:'';
    const digest=text=>crypto.createHash('sha256').update(text).digest('hex');
    if(!equal(digest(value),digest(password)))return res.status(401).json({error:'Mot de passe incorrect.'});
-   const ttl=8*3600, token=(Date.now()+ttl*1000)+'.'+crypto.randomBytes(24).toString('base64url');
+   const ttl=8*3600, expires=Date.now()+ttl*1000, nonce=crypto.randomBytes(24).toString('base64url');
+   for(const [key,value] of sessions)if(value<=Date.now())sessions.delete(key);
+   if(sessions.size>=32)sessions.delete(sessions.keys().next().value);
+   sessions.set(nonce,expires);
+   const token=expires+'.'+nonce;
    res.cookie('__Host-spicify-admin',token+'.'+signature(token),{secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:ttl*1000});
    res.json({authorized:true});
   });
   router.use((req,res,next)=>authorized(req)?next():res.status(401).json({error:'Connexion administrateur requise.'}));
   router.post('/logout',(req,res)=>{
+   if(publicMode)sessions.delete(adminToken(req).split('.')[1]);
    res.clearCookie('__Host-spicify-admin',{secure:true,httpOnly:true,sameSite:'strict',path:'/'});res.json({ok:true});
   });
   router.get('/tracks',safe(async(req,res)=>res.json({tracks:await list(true),quota,used:usage(await records()),cloud})));

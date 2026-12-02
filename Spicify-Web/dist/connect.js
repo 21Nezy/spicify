@@ -7,7 +7,9 @@
   const deviceType=apple?'iphone':/Windows/.test(navigator.userAgent)?'windows':/Android/.test(navigator.userAgent)?'android':'web';
   const sharedKeys=['theme','accent','accentEnabled','dynamicColors','motion','autoplay','sort','shuffle','repeat','crossfade'];
   const nameDefaults={iphone:'iPhone / iPad',windows:'PC Windows',android:'Android',web:'Navigateur'};
-  let session=read('connect-session',null), checkpoint=read('connect-checkpoint',null);
+  const desktop=window.spicifyDesktop;
+  const saveSession=value=>desktop?desktop.saveCredential(value):save('connect-session',value);
+  let session=desktop?desktop.credential():read('connect-session',null), checkpoint=read('connect-checkpoint',null);
   const original=()=>read('connect-local-before',null);
   let hydratedActive=false;
   let snapshot=null, revision=-1, running=false, timer, remoteShadow=[], online=false, pending=null;
@@ -138,7 +140,7 @@
       for(const key of ['favorites','playlists','history','settings','position'])save(key,restore[key]);
       save('connect-restore-queue',restore.queue||[]);
     }
-    save('connect-session',null);save('connect-checkpoint',null);save('connect-local-before',null);
+    saveSession(null);save('connect-checkpoint',null);save('connect-local-before',null);
     if(message)save('connect-flash',message);
     session=null;window.spicifyConnectActive=false;restoringProfile=true;
     location.reload();
@@ -164,7 +166,7 @@
       $('connect-password').value='';
       save('connect-local-before',localCopy());
       session={...connection,origin};
-      save('connect-session',session);save('connect-origin',origin);
+      if(!saveSession(session)&&desktop){session=null;throw Error('Le stockage sécurisé de Windows est indisponible.');}save('connect-origin',origin);
       save('connect-last-device',{origin,username,deviceId:session.deviceId});
       save('connect-checkpoint',null);
       revision=-1;revisionCache=-1;baseline=null;firstMerge=merge;firstPreferences=merge&&action==='register';
@@ -230,6 +232,7 @@
       const result=await request('sync',{revision:baseline?Math.max(revision,revisionCache):-1,changes:diff,
         patchId:batch?.id,playback:playback(),acks:sentAcks},activeSession);
       if(session!==activeSession)return;
+      if(!online&&lastMessage)desktop?.notify('connection',{title:'Connexion rétablie',body:'Spicify Connect est de nouveau en ligne.'});
       if(!online)lastMessage='';
       online=true;firstMerge=false;firstPreferences=false;batch=null;
       for(const ack of sentAcks)acks.delete(ack.id);
@@ -245,6 +248,8 @@
       }else if(Object.keys(diff).length){
         baseline=sent;revision=revisionCache=result.revision;checkpointCurrent();
       }
+      if(snapshot?.activeDevice&&result.activeDevice&&snapshot.activeDevice!==result.activeDevice)desktop?.notify('transfer',{title:'Lecture transférée',body:'L’appareil actif a changé.'});
+      if(snapshot&&result.devices.some(device=>device.online&&!snapshot.devices.some(old=>old.id===device.id)))desktop?.notify('device',{title:'Nouvel appareil',body:'Un appareil a rejoint Spicify Connect.'});
       snapshot=result;
       if(result.activeDevice!==session.deviceId)hydratedActive=false;
       else if(!hydratedActive){
@@ -262,6 +267,7 @@
       showConnection();
     }catch(error){
       if(error.status===401){restoreLocal(error.message);return;}
+      if(online)desktop?.notify('sync',{title:'Synchronisation interrompue',body:error.message});
       online=false;lastMessage=error.message;showConnection();
     }finally{
       running=false;
@@ -287,9 +293,9 @@
       const {kind,value}=command;
       if(kind==='play'){
         if(!current){$('play').click();await new Promise(resolve=>setTimeout(resolve,300));}
-        else if(audio.paused){try{soundEngine?.prepare();await audio.play();}catch{}}
+        else if(audio.paused||!playbackIsActive())await resumePlayback();
         if(audio.paused){pending=command;pendingButton.hidden=panelPending.hidden=false;return;}
-      }else if(kind==='pause'){stopFade();audio.pause();}
+      }else if(kind==='pause'){pausePlayback();}
       else if(kind==='prev'||kind==='next'){
         const moved=await step(kind==='next'?1:-1);
         if(moved===false&&current&&audio.paused&&!audio.error){
@@ -313,7 +319,7 @@
         let played;
         if(same){
           seekFromSystem(position);
-          try{await audio.play();played=true;}catch{played=false;}
+          played=await resumePlayback();
         }else played=await playTrack(track,position,{paused:value.paused});
         if(!played&&!value.paused&&current===track.id&&!audio.error){
           pending=command;pendingButton.hidden=panelPending.hidden=false;return;

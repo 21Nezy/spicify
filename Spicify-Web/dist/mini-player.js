@@ -11,12 +11,31 @@
   });
   function refresh() {
     if ((!fallback && (!mini || mini.closed)) || !controls) return;
-    controls.cover.src = document.querySelector('.now .cover').src;
-    controls.title.textContent = $('playing').textContent;
-    controls.artist.textContent = $('artist').textContent;
-    controls.play.textContent = audio.paused ? '▶' : 'Ⅱ';
-    controls.play.setAttribute('aria-label',audio.paused ? t('Lecture') : t('Pause'));
-    controls.play.disabled = $('play').disabled;
+    const cover = document.querySelector('.now .cover').src;
+    if(controls.cover.src!==cover)controls.cover.src=cover;
+    const title=$('playing').textContent, artist=$('artist').textContent;
+    if(controls.title.textContent!==title)controls.title.textContent=title;
+    if(controls.artist.textContent!==artist)controls.artist.textContent=artist;
+    const label=audio.paused?t('Lecture'):t('Pause');
+    if(controls.play.getAttribute('aria-label')!==label){
+      controls.play.textContent=audio.paused?'▶':'Ⅱ';
+      controls.play.setAttribute('aria-label',label);
+    }
+    if(controls.play.disabled!==$('play').disabled)controls.play.disabled=$('play').disabled;
+    controls.seek.disabled=!Number.isFinite(audio.duration)||audio.duration<=0;
+    if(!controls.dragging){
+      controls.seek.max=controls.seek.disabled?1:audio.duration;
+      controls.seek.value=audio.currentTime;
+    }
+  }
+  function miniSeek(doc){
+    const seek=doc.createElement('input');
+    seek.type='range';seek.min=0;seek.max=1;seek.step=.1;seek.value=0;
+    seek.className='mini-progress';seek.setAttribute('aria-label',t('Position dans le morceau'));
+    seek.oninput=()=>{if(controls)controls.dragging=true;};
+    seek.onchange=()=>{if(controls)controls.dragging=false;seekFromSystem(Number(seek.value));refresh();};
+    seek.onblur=seek.onpointercancel=()=>{if(controls)controls.dragging=false;refresh();};
+    return seek;
   }
   function closeFallback(notifyHost = true) {
     if (notifyHost && bridge) bridge.postMessage('close-mini');
@@ -31,7 +50,7 @@
     fallback = element('section','mini-player-fallback');
     fallback.setAttribute('aria-label',t('Mini lecteur'));
     if (bridge) fallback.addEventListener('pointerdown', event => {
-      if (event.button === 0 && !event.target.closest('button')) bridge.postMessage('drag-mini');
+      if (event.button === 0 && !event.target.closest('button,input')) bridge.postMessage('drag-mini');
     });
     const main = element('main');
     const cover = element('img'); cover.alt = '';
@@ -48,11 +67,12 @@
     const close = element('button','','×');
     close.setAttribute('aria-label','Fermer le mini lecteur');
     close.onclick = () => closeFallback();
-    info.append(title,artist,actions);
+    const seek=miniSeek(document);
+    info.append(title,artist,actions,seek);
     main.append(cover,info,close);
     fallback.append(main);
     document.body.append(fallback);
-    controls = {cover,title,artist,play:actions.children[1]};
+    controls = {cover,title,artist,play:actions.children[1],seek};
     launch.setAttribute('aria-pressed','true');
     refresh();
     if (bridge) {
@@ -87,10 +107,12 @@
         actions.append(button);
         return button;
       });
-      info.append(title,artist,actions);
+      const seek=miniSeek(doc);
+      seek.style.cssText='width:100%;height:10px;margin:6px 0 0;accent-color:#c3a9ff';
+      info.append(title,artist,actions,seek);
       main.append(cover,info);
       doc.body.append(main);
-      controls = {cover,title,artist,play:buttons[1]};
+      controls = {cover,title,artist,play:buttons[1],seek};
       mini.addEventListener('pagehide', () => { mini=null; controls=null; launch.setAttribute('aria-pressed','false'); },{once:true});
       launch.setAttribute('aria-pressed','true');
       refresh();

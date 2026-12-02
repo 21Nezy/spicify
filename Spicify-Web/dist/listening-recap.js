@@ -6,22 +6,24 @@
   let sample = null;
   let pending = Object.create(null);
   let storageError = false;
+  let hourly = Object.create(null);
 
   function dayKey(date) {
     return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
       .map((value, index) => String(value).padStart(index ? 2 : 4, '0')).join('-');
   }
 
-  function add(track, date, plays, duration) {
+  function add(track, date, plays, duration, skips=0) {
     const day = dayKey(date);
     const entries = pending[day] ??= Object.create(null);
-    const entry = entries[track.id] ??= {title:track.title, artist:track.artist, plays:0, duration:0};
+    const entry = entries[track.id] ??= {title:track.title, artist:track.artist, album:track.album||'', genre:track.genre||'', plays:0, duration:0, skips:0};
     entry.plays += plays;
     entry.duration += duration;
+    entry.skips += skips;
   }
 
   function flush() {
-    if (!Object.keys(pending).length) return;
+    if (!Object.keys(pending).length && !Object.keys(hourly).length) return;
     try {
       const storageKey = storagePrefix + key;
       const days = JSON.parse(localStorage.getItem(storageKey) || '{}');
@@ -31,16 +33,45 @@
           const previous = Object.hasOwn(entries,id) ? entries[id] : null;
           Object.defineProperty(entries,id,{enumerable:true, configurable:true, writable:true, value:{
             ...update, plays:(previous?.plays || 0) + update.plays,
-            duration:(previous?.duration || 0) + update.duration,
+            duration:(previous?.duration || 0) + update.duration, skips:(previous?.skips||0)+update.skips,
           }});
         }
       }
       localStorage.setItem(storageKey,JSON.stringify(days));
       pending = Object.create(null);
+      const hours=read('insight-hours',{});
+      for(const [day,buckets] of Object.entries(hourly)){
+        const before=hours[day]||[];
+        hours[day]=buckets.map((seconds,hour)=>seconds+(Number(before[hour])||0));
+      }
+      localStorage.setItem(storagePrefix+'insight-hours',JSON.stringify(hours));
+      hourly=Object.create(null);
       storageError = false;
     } catch { storageError = true; }
   }
 
+  const audible=()=>!audio.paused&&!audio.muted&&(deckVolume.get(audio)??audio.volume)>0;
+  function addHours(end,seconds){
+    let cursor=end.getTime(),remaining=seconds;
+    while(remaining>0){
+      const time=new Date(cursor-1);
+      const boundary=time.getTime()-time.getMinutes()*60000-time.getSeconds()*1000-time.getMilliseconds();
+      const elapsed=Math.min(remaining,(cursor-boundary)/1000);
+      if(elapsed<=0)break;
+      const bins=hourly[dayKey(time)]??=Array(24).fill(0);
+      bins[time.getHours()]+=elapsed;
+      remaining-=elapsed;cursor=boundary;
+    }
+  }
+  window.addEventListener('spicify:skip-track',()=>{
+    if(!sample||sample.track.id!==current||audio.ended||sample.skipped)return;
+    collect();
+    const threshold=Math.min(20,(sample.track.duration||audio.duration||100)*.18);
+    if((sample.heard||0)<threshold){
+      sample.skipped=true;add(sample.track,new Date(),0,0,1);flush();
+    }
+  });
+  window.addEventListener('spicify:flush-insights',()=>{collect();flush();});
   function collect() {
     if (!sample || sample.deck !== audio || sample.track.id !== current) return;
     const time = performance.now();
@@ -49,7 +80,9 @@
     const progress = position - sample.position;
     if (sample.audible && !audio.seeking && progress > 0 && progress <= elapsed * Math.max(1,audio.playbackRate) + 0.4) {
       const seconds = Math.min(progress / Math.max(0.1,audio.playbackRate),elapsed);
+      sample.heard=(sample.heard||0)+seconds;
       const now = new Date();
+      addHours(now,seconds);
       const midnight = new Date(now.getFullYear(),now.getMonth(),now.getDate());
       const today = Math.min(seconds,(now - midnight) / 1000);
       if (seconds > today) add(sample.track,new Date(midnight.getTime() - 1),0,seconds - today);
@@ -57,7 +90,7 @@
     }
     sample.time = time;
     sample.position = position;
-    sample.audible = !audio.paused && !audio.muted && audio.volume > 0;
+    sample.audible = audible();
   }
 
   function periodStart(now, period) {
@@ -129,8 +162,8 @@
   $('recap-period').onchange = renderRecap;
   window.addEventListener('spicify:play-start', event => {
     const track = event.detail;
-    sample = {track,deck:audio,time:performance.now(),position:audio.currentTime,audible:!audio.paused && !audio.muted && audio.volume > 0};
-    add(track,new Date(),1,0);
+    sample = {track,deck:audio,time:performance.now(),position:audio.currentTime,audible:audible(),heard:0,skipped:false};
+    if(!track.recovered)add(track,new Date(),1,0);
     flush();
     if (dialog.open) renderRecap();
   });
@@ -141,7 +174,7 @@
       sample.time = performance.now();
       sample.position = audio.currentTime;
     }
-    try { localStorage.removeItem(storagePrefix + key); storageError = false; }
+    try { localStorage.removeItem(storagePrefix + key); localStorage.removeItem(storagePrefix+'insight-hours'); hourly=Object.create(null); storageError = false; }
     catch { storageError = true; notice('Impossible d’effacer le récap dans ce navigateur.'); }
   });
   let lastFlush = 0;

@@ -28,6 +28,7 @@
     cancelAnimationFrame(scrollFrame);
     scrollFrame = 0;
     if (active) {
+      delete active.row.dataset.trackWindowPin;
       active.row.classList.remove('playlist-dragging');
       active.preview?.remove();
       if (active.handle.hasPointerCapture(active.pointer)) active.handle.releasePointerCapture(active.pointer);
@@ -109,15 +110,17 @@
     if (list && !canEdit(list)) return;
     const handle = element('button','playlist-grip','⠿');
     handle.type = 'button';
-    handle.title = t('Glisser pour déplacer le titre');
-    handle.setAttribute('aria-label','Déplacer ' + track.title + ' avec la souris ou le doigt');
-    handle.tabIndex = -1;
+    const french=uiLanguage==='fr';
+    handle.title = french?'Glisser ou utiliser Alt + ↑ / ↓':'Drag or use Alt + ↑ / ↓';
+    handle.setAttribute('aria-label',(french?'Déplacer ':'Move ')+track.title);
+    handle.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
     row.dataset.reorderId = track.id;
     row.firstElementChild.replaceChildren(handle);
     handle.onpointerdown = event => {
       if (!event.isPrimary || event.button !== 0 || savingOrder || dragging) return;
       event.preventDefault();
       handle.setPointerCapture(event.pointerId);
+      row.dataset.trackWindowPin = '';
       dragging = {row,handle,pointer:event.pointerId,scroller:row.closest('.collection'),point:event,updateTarget};
       dragging.startX = event.clientX;
       dragging.startY = event.clientY;
@@ -130,6 +133,25 @@
       const target = targetAt(event);
       showDrop(target,target && dropPosition(target,event.clientY));
     }
+    async function move(targetId,after,focus=false) {
+      if(savingOrder||!order.includes(targetId))return;
+      const ids = order.filter(id => id !== track.id);
+      ids.splice(ids.indexOf(targetId) + Number(after),0,track.id);
+      if (ids.every((id,index) => id === order[index])) return;
+      savingOrder = true;
+      try {
+        await persistOrder(ids);
+        if(focus)$('tracks').querySelector('[data-reorder-id="'+CSS.escape(track.id)+'"] .playlist-grip')?.focus();
+      }catch(error){notice(error.message);}
+      finally{savingOrder=false;}
+    }
+    handle.onkeydown = event => {
+      if(!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;
+      event.preventDefault();
+      const below=event.key==='ArrowDown';
+      const to=order[order.indexOf(track.id)+(below?1:-1)];
+      if(to)move(to,below,true);
+    };
     handle.onpointermove = event => {
       if (dragging?.pointer !== event.pointerId) return;
       if (!dragging.preview) {
@@ -142,19 +164,12 @@
       positionDragPreview(dragging.preview,event.clientX,event.clientY);
       updateTarget(event);
     };
-    handle.onpointerup = async event => {
+    handle.onpointerup = event => {
       if (dragging?.pointer !== event.pointerId) return;
       const target = dragging.preview && targetAt(event);
       finishDrag();
       if (!target) return;
-      const ids = order.filter(id => id !== track.id);
-      const after = dropPosition(target,event.clientY) === 'after';
-      ids.splice(ids.indexOf(target.dataset.reorderId) + Number(after),0,track.id);
-      if (ids.every((id,index) => id === order[index])) return;
-      savingOrder = true;
-      try { await persistOrder(ids); }
-      catch(error) { notice(error.message); }
-      finally { savingOrder = false; }
+      move(target.dataset.reorderId,dropPosition(target,event.clientY)==='after');
     };
     handle.onpointercancel = handle.onlostpointercapture = event => {
       if (dragging?.handle === handle && dragging.pointer === event.pointerId) finishDrag();
@@ -276,7 +291,7 @@
         if (ids.length > 500) throw new Error('Choisis 500 titres maximum.');
         const list = window.privateApiReady && !window.spicifyConnectActive && ids.every(id=>serverIds.has(id)) && !tracks().some(track=>track.local && selection.has(track.id))
           ? await api('/api/playlists',{method:'POST',body:JSON.stringify({name,ids})})
-          : {id:'playlist-' + crypto.randomUUID(),name,ids};
+          : makeLocalPlaylist(name,ids);
         playlists.push(list);
         save('playlists',playlists);
         view = list.id;

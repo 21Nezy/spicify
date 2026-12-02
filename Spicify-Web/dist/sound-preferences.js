@@ -13,6 +13,14 @@
     'Electronic':[4,4,2,0,-2,-1,1,2,4,4],
     'Vocal':[-3,-2,-1,0,2,4,4,2,0,-1],
     'Acoustic':[2,1,0,1,2,2,1,2,2,1],
+    'R&B':[4,3,2,0,-1,0,1,2,3,2],
+    'Soul':[2,2,1,1,0,2,3,2,1,0],
+    'Afrobeats':[3,4,2,-1,-1,0,1,3,3,1],
+    'Reggae':[5,4,3,1,-1,-1,0,2,1,0],
+    'Latin':[2,3,1,-1,0,1,2,3,3,1],
+    'House':[4,5,2,-1,-2,0,1,2,4,3],
+    'Lo-fi':[1,2,3,2,1,0,-1,-2,-3,-5],
+    'Metal':[3,4,1,-2,-1,2,4,3,2,0],
   };
   const enabled=$('eq-enabled'), preset=$('eq-preset'), leveling=$('volume-leveling');
   const graph=$('eq-graph'), brush=graph.getContext('2d');
@@ -95,9 +103,9 @@
   function configure(){
     if(!filters)return;
     for(const [index,filter] of filters.entries())ramp(filter.gain,settings.eqBands[index]);
-    // Budget headroom explicitly. Adjacent octave filters overlap slightly.
-    const boost=Math.max(0,...settings.eqBands);
-    ramp(preamp.gain,10**((settings.eqPreamp-(boost?boost+1:0))/20));
+    // Sum filter responses before choosing headroom so overlapping bands are covered.
+    const boost=graphicHeadroom(context.sampleRate);
+    ramp(preamp.gain,10**((settings.eqPreamp-boost)/20));
     ramp(dry.gain,settings.eqEnabled?0:1);
     ramp(wet.gain,settings.eqEnabled?1:0);
     const on=Boolean(settings.parametricEnabled);
@@ -121,25 +129,30 @@
   }
   const status=$('eq-status');
   function showState(){
+    if(audioDirectMode()){status.textContent=bilingual('Mode iOS direct : égaliseur et effets indisponibles.','Direct iOS mode: equalizer and effects unavailable.');return;}
+    if(audioDirectMode()){status.textContent=bilingual('Audio direct : effets désactivés.','Direct audio: effects disabled.');return;}
     if(!soundEngine?.supported && !Context?.prototype.createMediaElementSource)status.textContent=bilingual('Traitement audio indisponible. Lecture directe.','Audio processing unavailable. Direct playback.');
     else if(context?.state==='interrupted')status.textContent=bilingual('Le système a interrompu le son. Appuie sur Lecture pour reprendre.','System audio was interrupted. Press Play to resume.');
     else if(context?.state==='running')status.textContent=bilingual('Moteur audio actif','Audio engine active');
     else if(wantsAudio())status.textContent=bilingual('Lance un titre pour activer le traitement audio.','Play a song to enable audio processing.');
     else status.textContent='';
   }
+  function makeGraphicFilters(target) {
+    return hz.map((frequency,i)=>{
+      const filter=target.createBiquadFilter();
+      filter.type=i===0?'lowshelf':i===hz.length-1?'highshelf':'peaking';
+      filter.frequency.value=Math.min(frequency,target.sampleRate*.48);
+      filter.Q.value=1;
+      filter.gain.value=settings.eqBands[i];
+      return filter;
+    });
+  }
   function connectGraph(next){
     const input=next.createGain();
     preamp=next.createGain();
     dry=next.createGain(); wet=next.createGain();
     const equalized=next.createGain();
-    filters=hz.map((frequency,i)=>{
-      const filter=next.createBiquadFilter();
-      filter.type=i===0?'lowshelf':i===hz.length-1?'highshelf':'peaking';
-      filter.frequency.value=Math.min(frequency,next.sampleRate*.48);
-      filter.Q.value=1;
-      filter.gain.value=settings.eqBands[i];
-      return filter;
-    });
+    filters=makeGraphicFilters(next);
     input.connect(dry).connect(equalized);
     let cursor=input.connect(preamp);
     for(const filter of filters)cursor=cursor.connect(filter);
@@ -186,7 +199,7 @@
     showState();draw();
   }
   function prepareAudio(){
-    if(!Context || !wantsAudio()&&!context)return;
+    if(audioDirectMode()||!Context || !wantsAudio()&&!context)return;
     if(context){if(context.state!=='running')context.resume().catch(showState);return;}
     if(building){building.resume().catch(showState);return;}
     let next;
@@ -214,7 +227,7 @@
     get context(){return context;},
     get parametricDefaults(){return labBands();},
     get parametricTypes(){return [...labTypes];},
-    get supported(){return Boolean(Context?.prototype.createMediaElementSource);},
+    get supported(){return !audioDirectMode()&&Boolean(Context?.prototype.createMediaElementSource);},
     requestLab(active){labRequested=active;if(active)prepareAudio();},
     applyLabBands(values){settings.parametricBands=labBands(values);configure();},
     refreshEq(){update();},
@@ -234,10 +247,10 @@
       return combinedResponse(filters,frequencies);
     },
   };
-  function combinedResponse(nodes,frequencies){
+  function combinedResponse(nodes,frequencies,sampleRate=context.sampleRate){
       const bins=new Float32Array(frequencies.length), phase=new Float32Array(frequencies.length);
       const response=new Float32Array(frequencies.length).fill(1);
-      const valid=Float32Array.from(frequencies,f=>Math.min(f,context.sampleRate*.49));
+      const valid=Float32Array.from(frequencies,f=>Math.min(f,sampleRate*.49));
       for(const filter of nodes){
         filter.getFrequencyResponse(valid,bins,phase);
         for(let i=0;i<bins.length;i++)response[i]*=bins[i];
@@ -252,51 +265,76 @@
   const controls=hz.map((frequency,index)=>{
     const name=frequency<1000?frequency+' Hz':frequency/1000+' kHz';
     const label=element('label','eq-band',''),slider=document.createElement('input'),value=element('output','','');
-    slider.type='range';slider.min=-6;slider.max=6;slider.step=1;slider.setAttribute('aria-label',name);
+    slider.type='range';slider.min=-6;slider.max=6;slider.step=.5;slider.setAttribute('aria-label',name);
     slider.oninput=()=>{settings.eqBands[index]=Number(slider.value);update();};
     label.append(element('span','',name),slider,value);$('eq-bands').append(label);
     return {slider,value};
   });
-  const graphFrequencies=Float32Array.from({length:160},(_,i)=>31*(16000/31)**(i/159));
+  const graphFrequencies=Float32Array.from([...new Set([...hz,...Array.from({length:158},(_,i)=>31*(16000/31)**((i+1)/159))])].sort((a,b)=>a-b));
+  const bandIndexes=hz.map(frequency=>graphFrequencies.indexOf(frequency));
+  const graphX=frequency=>30+Math.log(frequency/31)/Math.log(16000/31)*(graph.width-60);
+  let preview;
+  function graphResponse(){
+    if(!settings.eqEnabled)return null;
+    const sampleRate=context?.sampleRate||48000;
+    if(preview?.sampleRate!==sampleRate){
+      try{
+        const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+        const target=context||new Offline(1,1,sampleRate);
+        preview={sampleRate,filters:makeGraphicFilters(target)};
+      }catch{return null;}
+    }
+    preview.filters.forEach((filter,i)=>{filter.gain.value=settings.eqBands[i];});
+    return combinedResponse(preview.filters,graphFrequencies,sampleRate);
+  }
+  const graphY=gain=>clamp(graph.height/2-gain*(graph.height-35)/17,9,graph.height-9);
+  let headroomKey, headroom=0;
+  function graphicHeadroom(rate){
+    const key=rate+':'+settings.eqEnabled+':'+settings.eqBands.join(',');
+    if(headroomKey===key)return headroom;
+    headroomKey=key;
+    const response=graphResponse();
+    const peak=response?Math.max(1,...response):10**(Math.max(0,...settings.eqBands)/20);
+    headroom=peak>1.001?20*Math.log10(peak)+.75:0;
+    return headroom;
+  }
   function draw(){
     if(!brush)return;
     const {width:w,height:h}=graph;
-    const x=i=>30+i*(w-60)/9;
-    const y=g=>h/2-g*(h-35)/17;
     brush.clearRect(0,0,w,h);
     brush.beginPath();brush.strokeStyle='#80808e52';brush.lineWidth=1;
-    brush.moveTo(20,y(0));brush.lineTo(w-20,y(0));
-    for(let i=0;i<hz.length;i++){brush.moveTo(x(i),12);brush.lineTo(x(i),h-12);}
+    brush.moveTo(20,graphY(0));brush.lineTo(w-20,graphY(0));
+    for (const frequency of hz){const x=graphX(frequency);brush.moveTo(x,12);brush.lineTo(x,h-12);}
     brush.stroke();
-    const response=soundEngine.response(graphFrequencies);
+    const response=graphResponse();
+    const frequencies=response?graphFrequencies:hz;
+    const points=Array.from(frequencies,(frequency,i)=>[graphX(frequency),graphY(response
+      ?20*Math.log10(Math.max(.001,response[i])):settings.eqEnabled?settings.eqBands[i]:0)]);
     const accent=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
     brush.strokeStyle=settings.eqEnabled?accent:'#8b8b97';brush.lineWidth=2.5;
     brush.beginPath();
-    if(response){
-      response.forEach((value,i)=>brush[i?'lineTo':'moveTo'](30+i*(w-60)/(response.length-1),y(20*Math.log10(Math.max(.001,value)))));
-    }else{
-      const gains=settings.eqEnabled?settings.eqBands:Array(10).fill(0);
-      gains.forEach((gain,i)=>brush[i?'lineTo':'moveTo'](x(i),y(gain)));
-    }
+    points.forEach(([x,y],i)=>brush[i?'lineTo':'moveTo'](x,y));
     brush.stroke();
     brush.fillStyle=brush.strokeStyle;
-    settings.eqBands.forEach((gain,i)=>{brush.beginPath();brush.arc(x(i),y(gain),4,0,Math.PI*2);brush.fill();});
+    hz.forEach((_,i)=>{const [x,y]=points[response?bandIndexes[i]:i];brush.beginPath();brush.arc(x,y,4,0,Math.PI*2);brush.fill();});
   }
-  let dragBand;
-  function adjustGraph(event){
-    const {width,height,left,top}=graph.getBoundingClientRect();
-    const x=(event.clientX-left)*graph.width/width;
-    const y=(event.clientY-top)*graph.height/height;
-    if(dragBand===undefined)dragBand=clamp(Math.round((x-30)*9/(graph.width-60)),0,9);
-    settings.eqBands[dragBand]=clamp(Math.round((graph.height/2-y)*17/(graph.height-35)),-6,6);
-    update();
-  }
+  let drag;
   graph.onpointerdown=event=>{
-    if(!settings.eqEnabled||event.button!==0)return;
-    graph.setPointerCapture(event.pointerId);adjustGraph(event);
+    if(!settings.eqEnabled||event.button!==0||drag)return;
+    const rect=graph.getBoundingClientRect();
+    const x=(event.clientX-rect.left)*graph.width/rect.width;
+    const index=hz.reduce((best,frequency,i)=>Math.abs(graphX(frequency)-x)<Math.abs(graphX(hz[best])-x)?i:best,0);
+    drag={pointer:event.pointerId,index,start:event.clientY,gain:settings.eqBands[index],scale:graph.height/rect.height};
+    graph.setPointerCapture(event.pointerId);
   };
-  graph.onpointermove=event=>{if(dragBand!==undefined)adjustGraph(event);};
-  graph.onlostpointercapture=()=>{dragBand=undefined;};
+  graph.onpointermove=event=>{
+    if(drag?.pointer!==event.pointerId)return;
+    const gain=clamp(Math.round(2*(drag.gain+(drag.start-event.clientY)*drag.scale*17/(graph.height-35)))/2,-6,6);
+    if(settings.eqBands[drag.index]===gain)return;
+    settings.eqBands[drag.index]=gain;
+    update();
+  };
+  graph.onlostpointercapture=()=>{drag=undefined;};
   let activeCustom;
   function syncProfiles(){
     const values=Object.entries(presets).map(([name])=>new Option(name,name));
@@ -309,14 +347,14 @@
     leveling.checked=Boolean(settings.volumeLeveling);
     preset.value=activeCustom || Object.keys(presets).find(name=>presets[name].every((n,i)=>n===settings.eqBands[i])) || 'custom';
     controls.forEach(({slider,value},i)=>{
-      slider.disabled=!settings.eqEnabled||!Context;slider.value=settings.eqBands[i];
+      slider.disabled=!settings.eqEnabled||!Context||audioDirectMode();slider.value=settings.eqBands[i];
       value.textContent=dB(settings.eqBands[i]);slider.setAttribute('aria-valuetext',value.textContent);
     });
     $('eq-preamp').value=settings.eqPreamp;$('eq-preamp-value').textContent=dB(settings.eqPreamp);
     $('eq-update-profile').disabled=$('eq-delete-profile').disabled=!selectedProfile();
     configure();draw();save('settings',settings);showState();
   }
-  enabled.disabled=leveling.disabled=!Context;
+  enabled.disabled=leveling.disabled=!Context||audioDirectMode();
   enabled.onchange=()=>{settings.eqEnabled=enabled.checked;update();prepareAudio();};
   leveling.onchange=()=>{
     settings.volumeLeveling=leveling.checked;

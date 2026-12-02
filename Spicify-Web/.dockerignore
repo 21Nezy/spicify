@@ -5,6 +5,8 @@
 !server/package-lock.json
 !server/src/
 !server/src/server.js
+!server/src/connect.js
+!server/src/library-manager.js
 !dist/
 !dist/*.html
 !dist/*.js

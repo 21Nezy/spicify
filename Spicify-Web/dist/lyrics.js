@@ -1,6 +1,7 @@
 (() => {
   const language=(fr,en)=>uiLanguage==='en'?en:fr;
   const dialog=$('lyrics-dialog');
+  const stage=$('player-stage');
   const mode=$('lyrics-mode');
   const follow=$('lyrics-follow');
   const offsets=read('lyrics-offsets',{});
@@ -27,9 +28,10 @@
     scroll.setAttribute('role','group');scroll.setAttribute('aria-label',t('Paroles synchronisées'));
     if(heading.childElementCount)root.append(heading);
     root.append(status,scroll,gap);
-    return {name,root,status,scroll,gap,buttons:[],words:[],near:new Set()};
+    return {name,root,status,scroll,gap,buttons:[],words:[],near:new Set(),currentWord:null};
   });
   const reader=panels.find(panel=>panel.name==='mobile');
+  const stagePanel=panels.find(panel=>panel.name==='stage');
   const time=(minutes,seconds,fraction)=>Number(minutes)*60+Number(seconds)+Number('0.'+(fraction||'0'));
   function parseLrc(source){
     const shift=Number(source.match(/^\s*\[offset:\s*([+-]?\d+)\]/im)?.[1]||0)/1000;
@@ -57,6 +59,31 @@
       .map(line=>({...line, words:Array.isArray(line.words)?line.words.filter(word=>Number.isFinite(word?.time)&&typeof word.text==='string'):[]}))
       .sort((a,b)=>a.time-b.time).slice(0,2000);
   }
+  function wordRanges(line,index) {
+    const bound=lines[index+1]?.time ?? (audio.duration>line.time&&Number.isFinite(audio.duration) ? audio.duration : line.time+4);
+    const last=Math.max(line.time,Math.min(Number.isFinite(line.end)?line.end:bound,bound));
+    const words=line.words;
+    if(words.length&&words.every((word,i)=>word.time>=line.time&&word.time<last&&(!i||word.time>=words[i-1].time))&&
+       words.map(word=>word.text).join('').replace(/\s/g,'')===line.text.replace(/\s/g,'')){
+      return words.map((word,i)=>{
+        const next=words[i+1]?.time??Math.min(last,word.time+1.35);
+        const end=Number.isFinite(word.end)?Math.min(next,word.end):next;
+        const text=word.text.trim();
+        const separator=i&& !/^\s/.test(word.text)&&!/\s$/.test(words[i-1].text)&&
+          line.text.includes(words[i-1].text.trim()+' '+text)?' ':'';
+        return {...word,text:separator+word.text,end:Math.max(word.time,end)};
+      });
+    }
+    return [];
+  }
+  function wordSpan(word,button) {
+    const [,left,text,right]=word.text.match(/^(\s*)(.*?)(\s*)$/su);
+    if(left)button.append(document.createTextNode(left));
+    const span=element('span','lyric-word',text);
+    button.append(span);
+    if(right)button.append(document.createTextNode(right));
+    return span;
+  }
   function syncModes(){
     mode.querySelector('[value=karaoke]').disabled=!wordsAvailable;
     mode.value=prefs.mode==='karaoke'&&!wordsAvailable?'classic':prefs.mode;
@@ -67,12 +94,14 @@
   function display(items,message='',plain=''){
     lines=sanitize(items);
     if(!lines.some(line=>line.text.trim()))lines=[];
-    wordsAvailable=lines.some(line=>line.words.length);
+    const ranges=lines.map(wordRanges);
+    wordsAvailable=ranges.some(range=>range.length);
     active=-2;
     syncModes();
     for(const panel of panels){
       panel.status.textContent=message;
       panel.status.hidden=!message;
+      panel.currentWord=null;
       panel.scroll.hidden=!lines.length&&!plain;
       panel.scroll.classList.toggle('unsynced',Boolean(plain));
       panel.scroll.replaceChildren();
@@ -91,19 +120,19 @@
         return button;
       });
       if(plain)panel.scroll.append(element('p','lyrics-plain',plain));
+      panel.words=panel.name==='sidebar'?[]:ranges.map((range,index)=>{
+        const button=panel.buttons[index];
+        if(!button||!range.length)return [];
+        button.setAttribute('aria-label',lines[index].text);
+        button.replaceChildren();
+        return range.map(word=>({word,span:wordSpan(word,button)}));
+      });
       panel.scroll.scrollTop=0;
       panel.near.clear();
       panel.gap.hidden=true;
     }
-    reader.words=lines.map((line,index)=>{
-      if(!line.words.length||!reader.buttons[index])return [];
-      const count=line.words.map(word=>word.text).join('').length;
-      if(!count || line.words.map(word=>word.text).join('').replace(/\s/g,'') !== line.text.replace(/\s/g,''))return [];
-      const spans=line.words.map(word=>element('span','lyric-word',word.text));
-      reader.buttons[index].replaceChildren(...spans);
-      return spans;
-    });
     syncFollow();sync(true);
+    schedule();
   }
   function sync(force=false){
     if(!lines.length)return;
@@ -145,24 +174,26 @@
         scroll.scrollTo({top:scroll.scrollTop+delta-(scroll.clientHeight-line.offsetHeight)/2,behavior});
       }
     }
-    if(dialog.open&&mode.value==='karaoke'&&active>=0)updateWords(position);
+    updateWords(stagePanel,position,stage.open&&stage.dataset.mode==='karaoke');
+    updateWords(reader,position,dialog.open&&mode.value==='karaoke');
   }
-  function updateWords(position){
-    const spans=reader.words[active];
-    if(!spans?.length)return;
-    lines[active].words.forEach((word,index)=>{
-      const progress=position<word.time ? 0
-        : Number.isFinite(word.end)&&word.end>word.time ? Math.min(1,(position-word.time)/(word.end-word.time)) : 1;
-      spans[index].style.setProperty('--word-progress',Math.round(progress*100)+'%');
-    });
+  function updateWords(panel,position,visible) {
+    const entries=visible?panel.words[active]:null;
+    const next=entries?.findLast(({word})=>position>=word.time&&position<word.end)?.span;
+    if(next!==panel.currentWord){
+      panel.currentWord?.removeAttribute('data-word-current');
+      next?.setAttribute('data-word-current','');
+      panel.currentWord=next;
+    }
   }
+  const wordView=()=>stage.open&&stage.dataset.mode==='karaoke'||dialog.open&&mode.value==='karaoke';
   function repaint(){
     frame=0;
-    if(!dialog.open||mode.value!=='karaoke'||audio.paused||document.hidden)return;
+    if(!wordView()||audio.paused||document.hidden||!wordsAvailable)return;
     sync();frame=requestAnimationFrame(repaint);
   }
   function schedule(){
-    if(!frame&&dialog.open&&mode.value==='karaoke'&&!audio.paused)frame=requestAnimationFrame(repaint);
+    if(!frame&&wordView()&&wordsAvailable&&!audio.paused&&!document.hidden)frame=requestAnimationFrame(repaint);
   }
   function stopFollowing(){
     if(!dialog.open||!reader.scroll.clientHeight||!lines.length)return;
@@ -297,16 +328,25 @@
   function updateTransport(){
     if(!dialog.open)return;
     const seek=$('lyrics-seek'), master=$('seek');
-    seek.max=master.max;seek.value=master.value;seek.disabled=master.disabled;
-    $('lyrics-time').textContent=$('elapsed').textContent+' / '+$('duration').textContent;
+    seek.max=master.max;seek.disabled=master.disabled;
+    if(!window.spicifyPlayer?.seeking('lyrics-seek')){
+      seek.value=audio.currentTime;
+      $('lyrics-time').textContent=formatTime(audio.currentTime)+' / '+$('duration').textContent;
+    }
     const play=$('lyrics-play');
-    play.textContent=$('play').textContent;
+    play.textContent=audio.paused?'▶':'Ⅱ';
     play.setAttribute('aria-label',$('play').getAttribute('aria-label'));
   }
   $('open-lyrics').addEventListener('click',updateTransport);
   window.addEventListener('spicify:mini-update',updateTransport);
   dialog.addEventListener('close',()=>{cancelAnimationFrame(frame);frame=0;});
-  $('fullscreen').addEventListener('click',()=>requestAnimationFrame(()=>sync(true)));
+  const stageState=new MutationObserver(()=>{
+    if(stage.open){sync(true);schedule();}
+    else updateWords(stagePanel,0,false);
+  });
+  stageState.observe(stage,{attributes:true,attributeFilter:['open']});
+  window.addEventListener('spicify:stage-mode',()=>{sync(true);schedule();});
+  document.addEventListener('visibilitychange',schedule);
   for(const deck of [audio,spareAudio]){
     deck.addEventListener('timeupdate',()=>{if(deck===audio){sync();schedule();}});
     for(const name of ['seeked','pause','play'])deck.addEventListener(name,()=>{if(deck===audio){sync(true);schedule();}});

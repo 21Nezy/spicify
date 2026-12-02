@@ -1,6 +1,6 @@
 (() => {
   const keys=['settings','lyrics-ui','lyrics-offsets','audio-equipment','look-customization','favorites-order','pinned-playlists','recent-playlists',
-    'recap-days','device-listens','notifications','panel-library-width','panel-now-width','panel-library-collapsed','panel-now-collapsed','position'];
+    'recap-days','insight-hours','intelligence-rules','intelligence-audio','device-listens','notifications','panel-library-width','panel-now-width','panel-library-collapsed','panel-now-collapsed','position'];
   function saveJson(filename,data){
     const href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
     const link=document.createElement('a');
@@ -16,6 +16,7 @@
     }catch{throw Error('Le fichier de sauvegarde est illisible.');}
   }
   async function download(){
+    window.dispatchEvent(new Event('spicify:flush-insights'));
     const profile={format:'spicify-profile',version:1,
       preferences:Object.fromEntries(keys.map(key=>[key,read(key,null)])),
       playlists:playlists.filter(list=>list.id.startsWith('playlist-')),
@@ -48,18 +49,50 @@
       for(const [id,value] of Object.entries(values).slice(0,2000)){
         if(!/^[\w-]{1,120}$/.test(id)||typeof value?.title!=='string'||typeof value.artist!=='string')continue;
         if(!Number.isFinite(value.plays)||!Number.isFinite(value.duration))continue;
+        const old=map[id];
         map[id]={title:value.title.slice(0,200),artist:value.artist.slice(0,200),
-          plays:Math.max(map[id]?.plays||0,value.plays),duration:Math.max(map[id]?.duration||0,value.duration)};
+          album:typeof value.album==='string'&&value.album?value.album.slice(0,200):old?.album||'',
+          genre:typeof value.genre==='string'&&value.genre?value.genre.slice(0,200):old?.genre||'',
+          plays:Math.max(old?.plays||0,value.plays),duration:Math.max(old?.duration||0,value.duration),
+          skips:Math.max(old?.skips||0,Number.isFinite(value.skips)?value.skips:0)};
       }
     }
     return result;
+  }
+  function mergeHours(current,incoming){
+    const result=Object.create(null);
+    for(const [day,bins] of [...Object.entries(current||{}),...Object.entries(incoming||{})].slice(0,4000)){
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Array.isArray(bins)||bins.length!==24)continue;
+      const old=result[day]||[];
+      result[day]=bins.map((value,hour)=>Math.max(old[hour]||0,Number.isFinite(value)?Math.min(86400,value):0));
+    }
+    return result;
+  }
+  function mergeRules(current,incoming){
+    const map=new Map();
+    for(const rule of [...current,...(Array.isArray(incoming)?incoming:[])].slice(0,200)){
+      if(typeof rule?.id!=='string'||rule.id.length>64||typeof rule.name!=='string'||!rule.name.trim()||map.has(rule.id))continue;
+      const text=(key,max)=>typeof rule[key]==='string'?rule[key].slice(0,max):'';
+      const n=(key,max)=>Number.isFinite(rule[key])?Math.max(0,Math.min(max,rule[key])):0;
+      map.set(rule.id,{id:rule.id,name:text('name',60),artist:text('artist',80),genre:text('genre',80),min:n('min',300),max:n('max',300),
+        limit:n('limit',99)||25,listen:text('listen',10),sort:text('sort',10)});
+    }
+    return [...map.values()].slice(0,100);
+  }
+  function mergeAnalysis(current,incoming){
+    const result=Object.create(null);
+    for(const [id,data] of [...Object.entries(incoming||{}),...Object.entries(current||{})].slice(0,1200)){
+      if(!/^[\w-]{1,120}$/.test(id)||!data||!Number.isFinite(data.seconds)||data.seconds<0||data.seconds>90)continue;
+      result[id]=Object.fromEntries(['size','rms','peak','crest','seconds','bpm'].map(key=>[key,Number.isFinite(data[key])?data[key]:null]));
+    }
+    return Object.fromEntries(Object.entries(result).slice(-600));
   }
   function mergedSettings(input){
     const previous=read('settings',{});
     if(!input||typeof input!=='object')return previous;
     const merged={...previous};
     const safeScalars=['volume','autoplay','accent','accentEnabled','shuffle','repeat','theme','motion','sort','crossfade','gapless',
-      'volumeLeveling','mono','balance','protectPeaks','visualizer','eqEnabled','eqPreamp','zoom','dynamicColors','density','libraryIcons','networkProfile','parametricEnabled'];
+      'volumeLeveling','mono','balance','protectPeaks','visualizer','eqEnabled','eqPreamp','zoom','dynamicColors','density','libraryIcons','networkProfile','parametricEnabled','intelligentDj'];
     for(const key of safeScalars){
       const value=input[key];
       if(['boolean','string','number'].includes(typeof value)&&String(value).length<80)merged[key]=value;
@@ -84,6 +117,28 @@
     const data=await readJson(file);
     if(data.format!=='spicify-profile'||data.version!==1||!Array.isArray(data.playlists)||!data.preferences||typeof data.preferences!=='object')
       throw Error('Format de sauvegarde Spicify non reconnu.');
+    if(window.spicifyDesktop&&Array.isArray(data.trackReferences)){
+      const signature=track=>JSON.stringify([track.title,track.artist,track.album].map(value=>String(value||'').trim().normalize('NFC').toLowerCase()));
+      const index=new Map(), mapping=new Map();
+      for(const track of tracks()){
+        const key=signature(track);
+        const candidates=index.get(key)||[];
+        candidates.push(track);index.set(key,candidates);
+      }
+      for(const reference of data.trackReferences.slice(0,10000)){
+        if(!reference||typeof reference.id!=='string')continue;
+        const candidates=(index.get(signature(reference))||[]).filter(track=>!reference.duration||!track.duration||Math.abs(track.duration-reference.duration)<=2);
+        if(candidates.length===1)mapping.set(reference.id,candidates[0].id);
+      }
+      const remap=id=>mapping.get(id)||id;
+      const server=data.server||{};
+      data.favorites=[...data.favorites||[],...server.favorites||[]].map(remap);
+      data.history=[...data.history||[],...(Array.isArray(server.history)?server.history.map(item=>item?.track_id).filter(Boolean):[])].map(remap);
+      data.playlists=[...data.playlists,...(Array.isArray(server.playlists)?server.playlists.filter(list=>typeof list?.id==='string').map(list=>({...list,id:'playlist-'+list.id})):[])]
+        .map(list=>list&&({...list,ids:Array.isArray(list.ids)?list.ids.map(remap):[]}));
+      const position=data.preferences.position;
+      if(position?.id)position.id=remap(position.id);
+    }
     if(window.privateApiReady&&data.server)await api('/api/profile-backup',{method:'POST',body:JSON.stringify(data.server)});
     window.dispatchEvent(new Event('spicify:before-track-change'));
     const input=data.preferences;
@@ -93,6 +148,9 @@
       history:[...new Set([...history,...stringIds(data.history,200)])].slice(0,200),
       settings:mergedSettings(input.settings),
       'recap-days':mergeRecap(read('recap-days',{}),input['recap-days']),
+      'insight-hours':mergeHours(read('insight-hours',{}),input['insight-hours']),
+      'intelligence-rules':mergeRules(read('intelligence-rules',[]),input['intelligence-rules']),
+      'intelligence-audio':mergeAnalysis(read('intelligence-audio',{}),input['intelligence-audio']),
       'device-listens':mergeNumbers(read('device-listens',{}),input['device-listens']),
       'audio-equipment':mergeEquipment(read('audio-equipment',[]),input['audio-equipment']),
     };

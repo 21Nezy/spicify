@@ -64,6 +64,7 @@
   if (!settings.sourceQuality || typeof settings.sourceQuality !== 'object') settings.sourceQuality={};
   const qualityControls=qualityModes.map(([key,fr,en])=>{
     const button=select(sources,sources.some(([value])=>value===settings.sourceQuality[key])?settings.sourceQuality[key]:'auto');
+    button.className='source-quality-select';
     button.onchange=()=>{settings.sourceQuality[key]=button.value;save('settings',settings);};
     return {key,button,field:preference(fr,en,button)};
   });
@@ -75,11 +76,14 @@
   const qualityStatus=element('p','settings-note','');
   function showSource(info={}){
     for(const {button} of qualityControls)for(const option of button.options){
-      option.disabled=!['auto','original'].includes(option.value)&&!info.qualities?.includes(option.value);
+      const base=sources.find(([id])=>id===option.value)?.[1];
+      option.disabled=!['auto','original'].includes(option.value)&&(!info.qualities?.includes(option.value)||
+        option.value.startsWith('aac')&&!audio.canPlayType('audio/mp4; codecs="mp4a.40.2"'));
+      option.textContent=base+(option.disabled?' · '+label('indisponible','unavailable'):'');
     }
     const kbps=info.bitrate || (info.size&&info.duration ? info.size*8/info.duration : 0);
     const estimate=kbps ? new Intl.NumberFormat(language,{maximumFractionDigits:1}).format(kbps/8000000*3600) : '';
-    const mode=sources.find(([id])=>id===info.encoding)?.[1]||label('Originale','Original');
+    const mode=info.encoding&&info.encoding!=='original'?label('Variante encodée','Encoded variant')+' · '+(sources.find(([id])=>id===info.encoding)?.[1]||info.encoding):label('Source originale','Original source');
     qualityStatus.textContent=estimate
       ? label(mode+' · environ '+estimate+' Mo par heure pour ce titre.',mode+' · approximately '+estimate+' MB per hour for this song.')
       : label('Lance un titre pour afficher une estimation de la consommation.','Play a song to see a data-use estimate.');
@@ -159,8 +163,12 @@
     section('Qualité audio','Audio quality','M4 13h3l3-6 4 11 3-5h3',[preference('Profil de connexion actif','Active connection profile',networkProfile),...qualityControls.map(item=>item.field),qualityStatus,element('p','settings-note',label('Les débits disponibles dépendent du titre. Sélectionne un titre pour les voir. Le choix s’applique à la prochaine lecture. Une source sans perte conserve son format d’origine.','Available bitrates depend on the song. Select a song to see them. Choices apply from the next playback. Lossless files retain their original format.'))],
       ()=>{networkProfile.value='auto';networkProfile.onchange();for(const {button} of qualityControls){button.value='auto';button.onchange();}}),
     section('Égaliseur','Equalizer','M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-5 0v6',audioTools,()=>$('eq-reset').click()),
-    section('Lecture','Playback','M8 4l13 8-13 8z',[control('settings-volume'),control('autoplay'),control('crossfade'),control('gapless'),control('volume-leveling'),stereo,preference('Audio mono','Mono audio',mono),preference('Protection des crêtes','Peak protection',peaks),preference('Visualiseur plein écran','Full-screen visualizer',visualStyle)],
+    section('Volume','Volume','M3 9h4l5-4v14l-5-4H3z M16 9a5 5 0 0 1 0 6',[control('settings-volume')]),
+    section('Normalisation','Normalization','M4 13h3l3-6 4 11 3-5h3',[control('volume-leveling'),element('p','settings-note',label('Utilise les métadonnées ReplayGain disponibles.','Uses available ReplayGain metadata.'))]),
+    section('Fondu enchaîné','Crossfade','M4 6l16 12M4 18 20 6',[control('crossfade'),element('p','settings-note',label('Adoucit la transition entre deux titres.','Smooths transitions between tracks.'))]),
+    section('Lecture','Playback','M8 4l13 8-13 8z',[control('autoplay'),control('gapless'),stereo,preference('Audio mono','Mono audio',mono),preference('Protection des crêtes','Peak protection',peaks),preference('Visualiseur plein écran','Full-screen visualizer',visualStyle)],
       ()=>{change('settings-volume',1,'input');change('autoplay',true);change('crossfade',0,'input');change('gapless',false);change('volume-leveling',false);balance.value=0;applyBalance();for(const node of [mono,peaks]){node.checked=false;node.onchange();}visualStyle.value='off';visualStyle.onchange();}),
+    section('Paroles','Lyrics','M4 6h16M4 12h16M4 18h10',[element('p','settings-note',label('Taille, alignement, vitesse et décalage sont dans Réglages du lecteur de paroles.','Size, alignment, speed and offset are in Lyrics settings.'))]),
     section('Interface','Interface','M3 5h18v14H3z M9 5v14',[control('interface-language'),$('zoom-heading').closest('section'),control('display-density'),control('reset-layout')],
       ()=>{$('zoom-reset').click();$('reset-layout').click();}),
     section('Stockage','Storage','M3 8h18v11H3z M3 8l4-4h10l4 4',[ $('refresh-library').closest('section'),$('storage-info'),privacyText,$('backup').parentElement,element('div','profile-backup-slot','')]),

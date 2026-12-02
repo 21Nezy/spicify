@@ -1,0 +1,66 @@
+#tracks {
+  --track-window-height: 62px;
+}
+:root[data-density=compact] #tracks {
+  --track-window-height: 54px;
+}
+#tracks[data-windowed] {
+  overflow-anchor: none;
+}
+#tracks[data-windowed] > .track-row {
+  height: var(--track-window-height);
+  min-height: var(--track-window-height);
+  content-visibility: visible;
+  padding-block: 4px;
+}
+.track-window-space {
+  pointer-events: none;
+}
+#tracks[data-windowed] .track-source {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+#tracks[data-windowed] .track-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, 26px);
+  justify-content: end;
+}
+#tracks[data-windowed] .track-actions button {
+  min-width: 0;
+  padding: 2px;
+}
+@media (max-width: 610px) {
+  #tracks[data-windowed] .track-source { display: none; }
+}
+:root[data-theme=light] #intelligence-dialog {
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme=light] :is(#intelligence-dialog button, .intel-heading button, .intel-field :is(input, select), .intel-form, .intel-metric, .intel-rank, .intel-chart) {
+  background: var(--raised);
+  border-color: var(--line);
+  color: var(--ink);
+}
+:root[data-theme=light] :is(#intelligence-dialog,.intel-heading) button:hover:not(:disabled) {
+  background: var(--line);
+}
+:root[data-theme=light] #intelligence-dialog :is(button[aria-pressed=true], .intel-primary) {
+  background: #e3cbff;
+  border-color: #966ac3;
+  color: #241834;
+}
+:root[data-theme=light] #intelligence-home .intel-suggestion {
+  background: var(--panel);
+  border-color: var(--line);
+}
+:root[data-theme=light] #intelligence-home .intel-suggestion:hover { background: var(--raised); }
+:root[data-theme=light] :is(.intel-muted, .intel-copy small, .intel-metric span, .intel-rank small) { color: var(--muted); }
+:root[data-theme=light] .intel-wrapped { color: #f7f2ff; }
+:root[data-theme=light] .intel-wrapped .intel-chart { background: #241e2d; color: #f7f2ff; }
+:root[data-theme=light] .intel-field :is(input, select) { color-scheme: light; }
+@media (prefers-reduced-motion: reduce) {
+  .playing, .playlist-drag-preview, .track-row, .intel-suggestion { animation: none !important; transition: none !important; }
+}
