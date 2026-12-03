@@ -4,6 +4,9 @@
   const visibility=$('library-visibility'), filter=$('library-filter'), list=$('library-manager-list');
   const edit=$('library-edit-form');
   let rows=[], cloud=false, selected, running=false;
+  const publication=$('library-auto-publish');
+  publication.checked=read('library-auto-publish',true)!==false;
+  publication.onchange=()=>save('library-auto-publish',publication.checked);
   async function admin(path,options={}){
     const headers={'x-spicify-local':'1','x-spicify-library':'1',...(options.body?{'Content-Type':'application/json'}:{})};
     const response=await fetch('/api/admin/library'+path,{...options,headers});
@@ -39,6 +42,7 @@
     rows=data.tracks;
     cloud=data.cloud;
     body.hidden=false;login.hidden=true;$('library-logout').hidden=!cloud;
+    $('library-publication-setting').hidden=!cloud;
     status.textContent='';
     const bytes=n=>(n/1e9).toLocaleString(uiLanguage,{maximumFractionDigits:2})+' Go';
     $('library-quota').textContent=bytes(data.used)+' / '+bytes(data.quota)+' importés. '+(cloud?
@@ -46,7 +50,7 @@
     drawRows();
     if(reloadCatalogue){
       if(window.privateApiReady)await loadPrivateLibrary();
-      else{catalogue=await api('/api/tracks');renderPlaylists();render();}
+      else await refreshPublicCatalogue();
     }
   }
   function showError(error){status.textContent=error.message;}
@@ -69,15 +73,16 @@
       copy.append(element('strong','track-title',track.title),element('span','track-meta',[track.artist,track.album,track.genre,track.year].filter(Boolean).join(' · ')));
       row.append(copy);
       const actions=element('div','library-manager-controls','');
-      actions.append(button('Modifier',()=>editTrack(track)));
+      if(!track.deleting)actions.append(button('Modifier',()=>editTrack(track)));
       if(cloud&&!track.archived)actions.append(button(track.published?'Rendre privé':'Publier',()=>{
         if(!track.published&&!confirm('Publier ce titre dans le catalogue accessible aux visiteurs ?'))return;
         mutate(track.id,{published:!track.published});
       }));
-      actions.append(button(track.archived?'Restaurer':'Retirer',()=>{
+      if(!track.deleting)actions.append(button(track.archived?'Restaurer':'Retirer',()=>{
         if(!track.archived&&!confirm('Retirer « '+track.title+' » du catalogue ? Tu pourras le restaurer depuis les archives.'))return;
         mutate(track.id,{archived:!track.archived});
       }));
+      if(cloud&&track.managed&&track.archived)actions.append(button(track.deleting?'Reprendre la suppression':'Supprimer définitivement',()=>remove(track)));
       row.append(actions);return row;
     });
     list.replaceChildren(...output);
@@ -88,6 +93,11 @@
   async function mutate(id,fields){
     try{await admin('/tracks/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(fields)}); await refresh(true);}
     catch(error){showError(error);}
+  }
+  async function remove(track){
+    if(!confirm('Supprimer définitivement « '+track.title+' » et ses fichiers du stockage cloud ?'))return;
+    try{await admin('/tracks/'+encodeURIComponent(track.id),{method:'DELETE'});await refresh(true);}
+    catch(error){await refresh().catch(()=>{});showError(error);}
   }
   function editTrack(track){
     selected=track;
@@ -118,12 +128,13 @@
     }catch(error){$('library-edit-feedback').textContent=error.message;}
     finally{if(submit)submit.disabled=false;}
   };
-  function transfer(file,report){
+  function transfer(file,autoPublish,report){
     return new Promise((resolve,reject)=>{
       const xhr=new XMLHttpRequest();
       xhr.open('POST','/api/admin/library/upload');
       xhr.setRequestHeader('x-spicify-local','1');xhr.setRequestHeader('x-spicify-library','1');
       xhr.setRequestHeader('x-spicify-filename',encodeURIComponent(file.name));
+      xhr.setRequestHeader('x-spicify-auto-publish',autoPublish?'1':'0');
       xhr.setRequestHeader('Content-Type','application/octet-stream');
       xhr.timeout=240000;
       xhr.upload.onprogress=event=>{if(event.lengthComputable)report(event.loaded/event.total);};
@@ -141,18 +152,40 @@
     if(running||!files.length)return;
     running=true;progress.hidden=false;progress.max=files.length;progress.value=0;
     const messages=$('library-import-results');
-    messages.replaceChildren();
-    let added=0;
-    try{
-      for(const [index,file] of files.entries()){
-        try{await transfer(file,amount=>{progress.value=index+amount;}); added++;messages.append(element('li','',file.name+' · Importé'));}
-        catch(error){messages.append(element('li','',file.name+' · '+error.message));}
-        progress.value=index+1;
+    const items=files.map(file=>({file,line:element('li','',file.name+' · En attente'),amount:0}));
+    messages.replaceChildren(...items.map(item=>item.line));
+    const autoPublish=publication.checked;
+    publication.disabled=$('library-files').disabled=true;
+    let next=0,added=0,published=0;
+    async function worker(){
+      while(next<items.length){
+        const item=items[next++];
+        const report=amount=>{
+          progress.value+=amount-item.amount;
+          item.amount=amount;
+        };
+        try{
+          const track=await transfer(item.file,autoPublish,report);
+          const isPublished=cloud&&track.published===true;
+          added++;
+          if(isPublished){
+            published++;
+            updatePublicCatalogueTrack(track);
+          }
+          item.line.textContent=item.file.name+' · '+(isPublished?'Importé et publié':cloud?'Importé en privé':'Importé');
+        }catch(error){item.line.textContent=item.file.name+' · '+error.message;}
+        report(1);
       }
-      await refresh(true);
-      status.textContent=added+' fichier(s) importé(s)'+(cloud?' en privé.':'.');
-    }catch(error){showError(error);}
-    finally{running=false;progress.hidden=true;$('library-files').value='';}
+    }
+    try{
+      await Promise.all(Array.from({length:Math.min(items.length,3)},worker));
+      const summary=added+' / '+items.length+' importés'+(cloud?' · '+published+' publiés':'');
+      try{await refresh(true);status.textContent=summary;}
+      catch(error){status.textContent=summary+' · Actualisation indisponible : '+error.message;}
+    }finally{
+      running=false;progress.hidden=true;publication.disabled=$('library-files').disabled=false;
+      $('library-files').value='';
+    }
   }
   $('library-files').onchange=event=>importFiles([...event.currentTarget.files]);
   drop.ondragover=event=>{event.preventDefault();drop.classList.add('is-dragging');};

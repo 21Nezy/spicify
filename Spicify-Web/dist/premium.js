@@ -220,6 +220,16 @@
   const collection = document.querySelector('.collection');
   let previousPage;
   let homeSignature;
+  window.addEventListener('spicify:catalogue-updated',()=>{
+    homeSignature=undefined;
+    if(groupSelection&&['albums','artists'].includes(view)){
+      const previous=groupSelection;
+      const artist=normalize(previous.tracks[0]?.artist||'');
+      groupSelection=groups(view,tracks()).find(group=>previous.id!=null?group.id===previous.id:
+        group.name===previous.name&&(view==='artists'||normalize(group.tracks[0]?.artist||'')===artist))||null;
+    }
+    if(document.activeElement===search)showSuggestions();
+  });
   function renderDiscovery() {
     const discovery = $('home-discovery');
     const library = tracks();

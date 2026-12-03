@@ -144,7 +144,7 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    ...(row.fields||{}), mime:row.mime||base?.mime, genre:row.fields?.genre??row.genre??base?.genre??'',year:row.fields?.year??row.year??null,
    artwork:row.cover?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork?v='+row.cover:
     row.cover===null?null:base?.artwork?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork':null,
-   bpm:row.bpm??base?.bpm,musicalKey:row.musicalKey??base?.musical_key,managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived) };
+   bpm:row.bpm??base?.bpm,musicalKey:row.musicalKey??base?.musical_key,managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived),deleting:Boolean(row.deleting) };
  }
  const duplicateHashes=new Map();
  async function hideNumberedCopies(rows){
@@ -247,28 +247,36 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    const id=crypto.randomUUID();
    const audio=id+extension;
    const cover=picture?id+picture.ext:null;
-   const row={id,managed:true,published:!publicMode,archived:false,digest,audio,cover,coverSize:picture?.data.length||0,
+   const publication=req.get('x-spicify-auto-publish');
+   if(publication!==undefined&&!['0','1'].includes(publication))throw fail(400,'Choix de publication invalide.');
+   const row={id,managed:true,published:!publicMode||publication!=='0',archived:false,digest,audio,cover,coverSize:picture?.data.length||0,
     coverMime:picture?.mime,filename,title:cleanText(common.title)||path.basename(filename,extension),artist:cleanText(common.artist||common.albumArtist)||'Artiste inconnu',
     album:cleanText(common.album),genre:cleanText(common.genres?.join(', ')),year:common.year||null,
     bpm:Number.isFinite(common.bpm)&&common.bpm>0?common.bpm:null,musicalKey:cleanText(common.key,40)||null,
     mime:mimeFor(file),duration:format.duration,size,addedAt:new Date().toISOString(),
     technical:{format:format.container,codec:format.codec,bitrate:format.bitrate,sampleRate:format.sampleRate,
      channels:format.numberOfChannels,bits:format.bitsPerSample,lossless:format.lossless,replayGain:common.replayGainTrackGain?.dB}};
-   let audioStored=false,coverStored=false,written=false;
+   let audioAttempted=false,coverAttempted=false,written=false;
    try{
     await transaction(async client=>{
      const rows=await records(client);
      if(await duplicate(rows,size,digest))throw fail(409,'Ce fichier existe déjà dans la bibliothèque.');
      if(usage(rows)+size+row.coverSize>quota)throw fail(413,'Quota Spicify atteint.');
-     await storeObject('audio',audio,fs.createReadStream(file),size,row.mime);audioStored=true;
-     if(picture){await storeObject('covers',cover,picture.data,row.coverSize,row.coverMime);coverStored=true;}
+     audioAttempted=true;
+     await storeObject('audio',audio,fs.createReadStream(file),size,row.mime);
+     if(picture){coverAttempted=true;await storeObject('covers',cover,picture.data,row.coverSize,row.coverMime);}
      await write(row,client);written=true;
     });
    }catch(error){
-    if(!written){
-     if(audioStored)await removeObject('audio',audio).catch(()=>{});
-     if(coverStored)await removeObject('covers',cover).catch(()=>{});
+    // A failed COMMIT response may hide a successful commit. Keep its objects
+    // unless a fresh read confirms that this upload is absent.
+    if(written){
+     let committed;
+     try{committed=await one(id);}catch{throw error;}
+     if(committed)return packed(committed);
     }
+    if(audioAttempted)await removeObject('audio',audio).catch(()=>{});
+    if(coverAttempted)await removeObject('covers',cover).catch(()=>{});
     throw error;
    }
    return packed(row);
@@ -356,6 +364,7 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
     const existing=await one(id,client);
     if(!existing&&!db.prepare('SELECT 1 FROM tracks WHERE id=?').get(id))throw fail(404,'Titre introuvable.');
     const row=existing||{id};
+    if(row.deleting)throw fail(409,'La suppression de ce titre doit être terminée.');
     if(input.fields)row.fields=validateEdits(input.fields);
     if(typeof input.published==='boolean')row.published=input.published;
     if(typeof input.archived==='boolean')row.archived=input.archived;
@@ -375,6 +384,24 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
     // Old objects are retained if commit status cannot be established.
     return {oldCover,row};
    }).then(({oldCover,row})=>{if(oldCover&&oldCover!==row.cover)return removeObject('covers',oldCover).catch(()=>{});});
+   res.json({ok:true});
+  }));
+  router.delete('/tracks/:id',safe(async(req,res)=>{
+   if(!cloud)throw fail(403,'La suppression définitive est réservée aux imports cloud.');
+   const id=req.params.id;
+   await transaction(async client=>{
+    const row=await one(id,client);
+    if(!row?.managed)throw fail(404,'Import introuvable.');
+    if(!row.archived)throw fail(409,'Retire d’abord ce titre du catalogue.');
+    if(!row.deleting){row.deleting=true;await write(row,client);}
+   });
+   await transaction(async client=>{
+    const row=await one(id,client);
+    if(!row?.deleting)return;
+    await removeObject('audio',row.audio);
+    if(row.cover)await removeObject('covers',row.cover);
+    await client.query('DELETE FROM spicify_managed_library WHERE id=$1',[id]);
+   });
    res.json({ok:true});
   }));
   router.get('/metadata',safe(async(req,res)=>{

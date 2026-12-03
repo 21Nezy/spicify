@@ -1264,6 +1264,47 @@ function switchProfile(id) {
     location.reload();
   } catch { notice('Le navigateur ne peut pas mémoriser le profil.'); }
 }
+let publicCatalogueTag=null, catalogueRevision=0;
+function applyPublicCatalogue(rows){
+  catalogue=rows;
+  resolveCatalogueCopies(catalogue);
+  if(window.spicifyDesktop)save('desktop-catalogue',catalogue);
+  window.dispatchEvent(new Event('spicify:catalogue-updated'));
+  renderPlaylists();render();
+}
+function updatePublicCatalogueTrack(track){
+  catalogueRevision++;
+  publicCatalogueTag=null;
+  const rows=[...catalogue.filter(item=>item.id!==track.id),track];
+  rows.sort((a,b)=>a.artist.localeCompare(b.artist)||a.album.localeCompare(b.album)||a.title.localeCompare(b.title));
+  applyPublicCatalogue(rows);
+}
+async function refreshPublicCatalogue(){
+  const revision=++catalogueRevision;
+  const response=await fetch('/api/tracks',{
+    signal:AbortSignal.timeout(15000),
+    headers:publicCatalogueTag?{'If-None-Match':publicCatalogueTag}:{}
+  });
+  if(response.status===304)return;
+  if(!response.ok)throw Error('Catalogue indisponible.');
+  const tag=response.headers.get('etag');
+  if(tag&&tag===publicCatalogueTag)return;
+  const rows=await response.json();
+  if(revision!==catalogueRevision)return;
+  publicCatalogueTag=tag;
+  applyPublicCatalogue(rows);
+}
+function watchPublicCatalogue(){
+  let pending=false;
+  async function check(){
+    if(pending||document.hidden||!navigator.onLine)return;
+    pending=true;
+    try{await refreshPublicCatalogue();}catch{}finally{pending=false;}
+  }
+  document.addEventListener('visibilitychange',check);
+  window.addEventListener('online',check);
+  setInterval(check,30000);
+}
 function refreshAfterScan(wasScanning) {
   if(!wasScanning)return;
   const heading=$('catalogue-progress');
@@ -1274,9 +1315,8 @@ function refreshAfterScan(wasScanning) {
     try {
       const health=await api('/api/health');
       if(health.scanning&&++attempts<30){setTimeout(check,2000);return;}
-      catalogue=await api('/api/tracks');
-      resolveCatalogueCopies(catalogue);
-      render();
+      if(document.body.classList.contains('public-catalogue'))await refreshPublicCatalogue();
+      else await loadPrivateLibrary();
     }catch(error){notice(error.message);}
     heading.hidden=true;
   }
@@ -1292,8 +1332,7 @@ async function checkPrivateSession() {
   try {
     const health = await api('/api/health');
     if (health.publicCatalogue || window.spicifyDesktop) {
-      catalogue = await api('/api/tracks');
-      resolveCatalogueCopies(catalogue);
+      await refreshPublicCatalogue();
       window.spicifyCatalogueReady=true;
       if(window.spicifyDesktop)save('desktop-catalogue',catalogue);
       $('app-version').textContent = 'Spicify V6.21 · '+(uiLanguage==='en'?'Public library':'Catalogue public');
@@ -1302,6 +1341,7 @@ async function checkPrivateSession() {
       renderPlaylists();
       render();
       refreshAfterScan(health.scanning);
+      if(health.libraryCloud)watchPublicCatalogue();
       window.dispatchEvent(new Event('spicify:desktop-catalogue'));
       return;
     }
