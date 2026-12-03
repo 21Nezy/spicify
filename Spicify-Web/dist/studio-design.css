@@ -61,3 +61,18 @@
 .top-search .studio-shortcut{position:absolute;inset:auto 10px auto auto;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--muted);background:var(--raised);font-size:.72rem;border-radius:4px;padding:2px 5px}
 .top-search:has(.studio-shortcut) input{padding-right:60px}
 @media(max-width:760px){.top-search .studio-shortcut{display:none}}
+
+.studio-layout summary{cursor:pointer;font-weight:650;margin-bottom:12px}
+.studio-layout .studio-fields{margin-top:12px}
+.studio-home-order{padding:0;list-style:none}
+.studio-home-order li{display:flex;align-items:center;gap:6px;padding:5px 0}
+.studio-home-order label{display:flex;align-items:center;gap:8px;flex:1}
+.studio-home-order button{min-width:36px;min-height:36px}
+.studio-home-block[hidden]{display:none}
+@media(max-width:950px){.studio-layout-desktop{display:none}}
+@media(min-width:951px){
+  .workspace:not(.install-open){
+    --library-width:clamp(150px,var(--library-size,var(--studio-library-width,max(172px,20%))),35%);
+    --now-width:clamp(185px,var(--now-size,var(--studio-now-width,max(205px,24%))),35%);
+  }
+}
