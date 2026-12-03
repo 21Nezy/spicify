@@ -4,11 +4,15 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#121212"><meta name="description" content="Ton lecteur de musique, en ligne et hors ligne.">
   <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" type="image/png" href="./spicify-black-192.png"><link rel="apple-touch-icon" href="./spicify-black-180.png">
-  <link rel="stylesheet" href="./style.css?v=51"><script src="./language.js?v=7" defer></script><script src="./track-window.js?v=1" defer></script><script src="./ios-audio.js?v=1" defer></script><script src="./audio-recovery.js?v=1" defer></script><script src="./app.js?v=621.2" defer></script><script src="./playlist-tools.js?v=12" defer></script><script src="./mini-player.js?v=7" defer></script><script src="./playlist-import.js?v=4" defer></script><script src="./listening-recap.js?v=5" defer></script><script src="./sound-preferences.js?v=11" defer></script><script src="./lyrics.js?v=13" defer></script><link rel="stylesheet" href="./premium.css?v=2"><script src="./premium.js?v=2" defer></script><link rel="stylesheet" href="./audio-settings.css?v=1"><script src="./audio-settings.js?v=6" defer></script><link rel="stylesheet" href="./experience.css?v=3"><script src="./command-center.js?v=3" defer></script><link rel="stylesheet" href="./audio-lab.css?v=1"><script src="./audio-lab.js?v=1" defer></script><link rel="stylesheet" href="./library-manager.css?v=1"><script src="./profile-backup.js?v=3" defer></script><script src="./playlist-studio.js?v=1" defer></script><script src="./library-manager.js?v=1" defer></script><link rel="stylesheet" href="./connect.css?v=1"><script src="./connect.js?v=7" defer></script><link rel="stylesheet" href="./intelligence.css?v=1"><script src="./intelligence.js?v=1" defer></script><link rel="stylesheet" href="./ultimate.css?v=1"><link rel="stylesheet" href="./desktop.css?v=1"><script src="./desktop.js?v=2" defer></script><link rel="stylesheet" href="./player.css?v=2"><script src="./player.js?v=4" defer></script><link rel="stylesheet" href="./mobile.css?v=1"><script src="./mobile.js?v=1" defer></script><script src="./audio-diagnostics.js?v=1" defer></script><title>Spicify</title>
+  <link rel="stylesheet" href="./style.css?v=51"><script src="./language.js?v=7" defer></script><script src="./track-window.js?v=1" defer></script><script src="./ios-audio.js?v=1" defer></script><script src="./audio-recovery.js?v=1" defer></script><script src="./app.js?v=631.1" defer></script><script src="./playlist-tools.js?v=12" defer></script><script src="./mini-player.js?v=7" defer></script><script src="./playlist-import.js?v=4" defer></script><script src="./listening-recap.js?v=5" defer></script><script src="./sound-preferences.js?v=11" defer></script><script src="./lyrics.js?v=13" defer></script><link rel="stylesheet" href="./premium.css?v=2"><script src="./navigation.js?v=1" defer></script><link rel="stylesheet" href="./navigation.css?v=1"><script src="./premium.js?v=3" defer></script><link rel="stylesheet" href="./audio-settings.css?v=1"><script src="./audio-settings.js?v=6" defer></script><link rel="stylesheet" href="./experience.css?v=3"><script src="./command-center.js?v=3" defer></script><link rel="stylesheet" href="./audio-lab.css?v=1"><script src="./audio-lab.js?v=1" defer></script><link rel="stylesheet" href="./library-manager.css?v=1"><script src="./profile-backup.js?v=3" defer></script><script src="./playlist-studio.js?v=1" defer></script><script src="./library-manager.js?v=1" defer></script><link rel="stylesheet" href="./connect.css?v=1"><script src="./connect.js?v=11" defer></script><link rel="stylesheet" href="./intelligence.css?v=1"><script src="./intelligence.js?v=1" defer></script><link rel="stylesheet" href="./ultimate.css?v=1"><link rel="stylesheet" href="./desktop.css?v=2"><script src="./desktop.js?v=3" defer></script><link rel="stylesheet" href="./player.css?v=2"><script src="./player.js?v=4" defer></script><link rel="stylesheet" href="./mobile.css?v=1"><script src="./mobile.js?v=1" defer></script><script src="./audio-diagnostics.js?v=1" defer></script><title>Spicify</title>
 </head>
 <body>
 <header class="top">
   <div class="top-start">
+    <nav class="navigation-arrows" aria-label="Historique de navigation">
+      <button id="nav-back" type="button" aria-label="Page précédente" title="Page précédente" disabled>‹</button>
+      <button id="nav-forward" type="button" aria-label="Page suivante" title="Page suivante" disabled>›</button>
+    </nav>
     <button id="install" class="install" aria-controls="guide" aria-expanded="false"><span aria-hidden="true">↓</span> Installer l’appli</button>
     <a class="brand" href="./" aria-label="Spicify, accueil"><img src="./spicify-black-192.png" alt=""> <span>Spicify</span></a>
   </div>
@@ -41,6 +45,7 @@
       <button id="playlist-pin" type="button" aria-pressed="false">Épingler à l’accueil</button>
     </div>
     <p id="playlist-reorder-hint" hidden></p>
+    <div id="group-details" hidden></div>
     <div id="group-grid" hidden></div><section id="highlights" class="highlights" aria-labelledby="highlights-title">
       <div id="resume-card" hidden></div>
       <section id="home-pinned" class="home-playlists" hidden><h2>Playlists épinglées</h2><div class="home-playlist-cards"></div></section>
@@ -123,7 +128,7 @@
     <div class="stage-player">
     <img id="stage-cover" src="./spicify-black-512.png" alt="">
     <h2 id="stage-title">Choisis un morceau</h2>
-    <p id="stage-artist"></p>
+    <p id="stage-artist"></p><p id="stage-album" hidden></p>
     <p id="visualizer-note" hidden>En attente du signal audio.</p><canvas id="audio-visualizer" width="640" height="164" aria-label="Visualiseur audio" hidden></canvas>
     <div class="transport">
       <button id="stage-prev" type="button" aria-label="Morceau précédent"><span class="transport-skip" aria-hidden="true"></span></button>
@@ -196,18 +201,76 @@
     </div>
   </div>
 </dialog>
+<dialog id="connect-email-link" aria-labelledby="connect-email-title">
+  <h2 id="connect-email-title">Confirmer mon adresse</h2>
+  <form id="connect-email-link-form">
+    <label id="connect-verify-password">Mot de passe actuel <input name="password" type="password" autocomplete="current-password" maxlength="160" required></label>
+    <fieldset id="connect-email-passwords" hidden disabled>
+      <label>Nouveau mot de passe <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="160" required></label>
+      <label>Confirmer le mot de passe <input name="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="160" required></label>
+    </fieldset>
+    <button>Confirmer</button><p role="status"></p>
+  </form>
+  <form method="dialog"><button>Fermer</button></form>
+</dialog>
 <dialog id="connect-dialog" aria-label="Spicify Connect">
   <div class="install-heading"><h2>Spicify Connect</h2><form method="dialog"><button aria-label="Fermer">×</button></form></div>
   <p id="connect-status" role="status"></p>
   <form id="connect-auth">
+    <fieldset id="connect-register-fields" hidden disabled><legend>Créer un compte</legend>
+      <label>Adresse e-mail <input id="connect-register-email" type="email" autocomplete="email" maxlength="254"></label>
+      <label>Confirmer le mot de passe <input id="connect-register-confirmation" type="password" autocomplete="new-password" maxlength="160"></label>
+    </fieldset>
     <label id="connect-host-label">Site Render <input id="connect-host" type="url" placeholder="https://mon-site.onrender.com" autocomplete="off"></label>
-    <label>Identifiant <input id="connect-name" autocomplete="username" maxlength="36" required></label>
+    <label>Identifiant ou e-mail <input id="connect-name" autocomplete="username" maxlength="254" required></label>
     <label>Mot de passe <input id="connect-password" type="password" autocomplete="current-password" maxlength="160" required></label>
+    <label><input id="connect-show-password" type="checkbox"> Afficher le mot de passe</label>
+    <details><summary>J’ai un code d’invitation</summary><label>Code d’invitation <input id="connect-invite" maxlength="128" autocomplete="off"></label></details>
     <label>Nom de cet appareil <input id="connect-device-name" maxlength="48"></label>
     <label><input id="connect-merge" type="checkbox" checked> Fusionner les données de cet appareil avec le compte</label>
-    <div><button name="action" value="login" type="submit">Connexion</button><button name="action" value="register" type="submit">Créer un compte</button></div>
+    <div><button name="action" value="login" type="submit">Connexion</button><button name="action" value="register" type="submit" formnovalidate>Créer un compte</button></div>
   </form>
+  <details id="connect-forgot"><summary>Mot de passe oublié</summary>
+    <form id="connect-forgot-form"><label>Adresse e-mail <input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+    <button>Envoyer le lien</button><p role="status"></p></form>
+  </details>
   <div id="connect-main" hidden><button id="connect-panel-pending" type="button" hidden>Accepter la lecture</button>
+    <details id="connect-account">
+      <summary>Mon compte</summary>
+      <p id="connect-account-summary" role="status"></p>
+      <form id="connect-account-profile"><label>Nom affiché <input name="displayName" maxlength="64" required></label>
+        <button>Enregistrer le nom</button><p role="status"></p>
+      </form>
+      <h3>Sessions</h3><ul id="connect-account-sessions"></ul>
+      <details><summary>Modifier mon mot de passe</summary>
+        <form id="connect-account-password">
+          <label>Mot de passe actuel <input type="password" name="password" autocomplete="current-password" maxlength="160" required></label>
+          <label>Nouveau mot de passe <input type="password" name="newPassword" autocomplete="new-password" minlength="12" maxlength="160" required></label>
+          <label>Confirmer le mot de passe <input type="password" name="confirmation" autocomplete="new-password" minlength="12" maxlength="160" required></label>
+          <button>Modifier et déconnecter les autres appareils</button><p role="status"></p>
+        </form>
+      </details>
+      <details><summary>Exporter mes données ou déconnecter mes appareils</summary>
+        <form id="connect-account-security">
+          <label>Mot de passe actuel <input type="password" name="password" autocomplete="current-password" maxlength="160" required></label>
+          <button value="account-export">Exporter mes données</button>
+          <button value="account-logout-all">Déconnecter tous les appareils</button><p role="status"></p>
+        </form>
+      </details>
+      <details><summary>Supprimer mon compte Connect</summary>
+        <form id="connect-account-delete">
+          <p>Cette action supprime définitivement ton compte et ses données sur Connect. Les fichiers stockés sur tes appareils restent en place.</p>
+          <label>Ton identifiant <input name="confirmation" autocomplete="off" maxlength="36" required></label>
+          <label>Mot de passe actuel <input type="password" name="password" autocomplete="current-password" maxlength="160" required></label>
+          <button>Supprimer définitivement mon compte</button><p role="status"></p>
+        </form>
+      </details>
+    </details>
+    <details><summary>Vérifier ou modifier mon adresse e-mail</summary>
+      <form id="connect-enroll-form"><label>Adresse e-mail <input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+      <label>Mot de passe actuel <input name="password" type="password" autocomplete="current-password" maxlength="160" required></label>
+      <button>Envoyer le lien</button><p role="status"></p></form>
+    </details>
     <button id="connect-logout" type="button">Déconnecter cet appareil</button>
     <section><h3>Appareils</h3><div id="connect-devices"></div></section>
     <section><h3>Lecture sur l’appareil actif</h3><p id="connect-track"></p>

@@ -450,6 +450,7 @@ collectionSearch.onkeydown = event => {
 setCollectionSearch(false);
 function render() {
   if (view !== 'mix') selectedMix = null;
+  window.spicifyNavigation?.record();
   const searching = Boolean($('search').value.trim());
   const groupView = !searching && ['albums','artists'].includes(view);
   const groupList = groupView && !groupSelection;
@@ -534,15 +535,22 @@ function render() {
 function makeTrackRow(track,index,list,manualCollection,canReorder,order,persistOrder) {
     const row = element('li', 'track-row', '');
     const number = element('span', 'track-number', String(index + 1));
-    const play = element('button', 'track-main', '');
+    const main = element('div', 'track-main', '');
+    const play = element('button', 'track-title-link', '');
     const icon = element('span', 'track-icon', track.id === current ? '▶' : '♪');
     icon.setAttribute('aria-hidden', 'true');
     if (track.artwork) { const img = new Image(); img.src = track.artwork; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; icon.replaceChildren(img); }
     const copy = element('span', 'track-copy', '');
-    copy.append(element('span', 'track-title', track.title), element('span', 'track-meta', track.artist));
-    play.append(icon, copy);
+    play.append(element('span', 'track-title', track.title));
+    const artists=element('span','track-meta','');
+    if(window.spicifyNavigation)window.spicifyNavigation.links(artists,track,'artists');
+    else artists.textContent=track.artist;
+    copy.append(play,artists);
+    main.append(icon,copy);
     play.onclick = () => playTrack(track);
-    if (track.id === current) play.setAttribute('aria-current', 'true');
+    main.onclick = event => { if(!event.target.closest('button')) play.click(); };
+    if (track.id === current) { play.setAttribute('aria-current', 'true'); main.setAttribute('aria-current','true'); }
+    row.dataset.trackId=track.id;
     const actions = element('span', 'track-actions', '');
     const like = element('button','favorite-button','');
     configureFavoriteButton(like,track);
@@ -573,7 +581,8 @@ function makeTrackRow(track,index,list,manualCollection,canReorder,order,persist
     }
     const album = element('span', 'track-source', track.album || '—');
     if (track.album) album.title = track.album;
-    row.append(number, play, album);
+    window.spicifyNavigation?.links(album,track,'albums');
+    row.append(number, main, album);
     if (manualCollection) {
       const stamp = list ? list.addedDates?.[track.id] : favoriteDates[track.id];
       const known = Number.isFinite(Date.parse(stamp));
@@ -597,6 +606,7 @@ function updateNow(track) {
   cover.src = track?.artwork || './spicify-black-512.png';
   $('now-artist').textContent = track?.artist || '';
   $('now-album').textContent = track?.album || '';
+  for(const [id,kind] of [['artist','artists'],['now-artist','artists'],['now-album','albums']])window.spicifyNavigation?.links($(id),track,kind);
   $('now-album').hidden = !track?.album;
   $('now-title').hidden = $('now-artist').hidden = cover.hidden = !track;
   const add = $('now-add-playlist');
@@ -1445,7 +1455,19 @@ function renderQueue() {
   $('queue-items').replaceChildren();
   if (!queue.length) $('queue-items').append(element('li','queue-item',t('La file est vide.')));
   for(const [index,id] of queue.entries()) {
-    const row=element('li','queue-item',tracks().find(track=>track.id===id)?.title || t('Titre indisponible'));
+    const track=tracks().find(track=>track.id===id);
+    const row=element('li','queue-item',track?.title || t('Titre indisponible'));
+    if(track){
+      const metadata=element('div','track-meta','');
+      window.spicifyNavigation?.links(metadata,track,'artists');
+      if(track.album){
+        metadata.append(' · ');
+        const album=element('span','','');
+        window.spicifyNavigation?.links(album,track,'albums');
+        metadata.append(album);
+      }
+      row.append(metadata);
+    }
     const button = element('button','','×');
     button.setAttribute('aria-label',t('Retirer de la file'));
     button.onclick = () => { queue.splice(index,1); renderQueue(); notice(t('Titre retiré de la file d’attente')); };
@@ -1524,6 +1546,10 @@ function updateStageArtwork(track) {
   cover.src = track?.artwork || './spicify-black-512.png';
   $('stage-title').textContent = track?.title || t('Choisis un morceau');
   $('stage-artist').textContent = track?.artist || '';
+  window.spicifyNavigation?.links($('stage-artist'),track,'artists');
+  $('stage-album').textContent=track?.album||'';
+  $('stage-album').hidden=!track?.album;
+  window.spicifyNavigation?.links($('stage-album'),track,'albums');
   $('lyrics-cover').src = cover.src;
   const backdrop = $('stage-backdrop');
   backdrop.hidden = !track?.artwork;

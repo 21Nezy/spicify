@@ -1,0 +1,22 @@
+.navigation-arrows {display:inline-flex; gap:4px; flex:none}
+.navigation-arrows button {width:32px; height:32px; display:grid; place-items:center; border-radius:50%; background:var(--raised); font-size:26px; line-height:1}
+.navigation-arrows button:disabled {opacity:.33}
+.navigation-arrows button:hover:not(:disabled) {color:var(--accent)}
+.music-link,.track-row .track-title-link {display:inline; padding:0; border-radius:2px; max-width:100%; vertical-align:baseline; text-align:left}
+.track-row .track-title-link {display:block}
+.music-link:hover,.music-link:focus-visible {text-decoration:underline; text-underline-offset:3px}
+.track-row .track-main .track-icon {margin-left:4px}
+.track-source .music-link {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.top,.workspace,footer,.desktop-caption,dialog {user-select:none; -webkit-user-select:none}
+:is(input,textarea,[contenteditable]:not([contenteditable=false]),pre,code,[data-selectable]) {user-select:text; -webkit-user-select:text}
+img {-webkit-user-drag:none}
+#group-details {display:flex; align-items:center; gap:14px; padding:12px 16px}
+#group-details[hidden] {display:none}
+#group-details img {width:clamp(54px,12vw,110px); aspect-ratio:1; object-fit:cover; border-radius:9px}
+.group-details-copy,.group-actions {display:flex; gap:7px; flex-wrap:wrap}
+.group-details-copy {flex-direction:column}
+.group-actions button {background:var(--raised); border-radius:14px; padding:7px 10px}
+@media (max-width:610px) {
+  #nav-forward {display:none}
+  .navigation-arrows button {width:30px; height:30px}
+}

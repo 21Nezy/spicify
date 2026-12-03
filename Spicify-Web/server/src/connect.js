@@ -7,6 +7,7 @@ const idOk=value=>typeof value==='string'&&/^[\w.-]{1,120}$/.test(value);
 const own=(value,key)=>Object.hasOwn(value||{},key);
 const asText=(value,max=160)=>typeof value==='string'?value.trim().slice(0,max):'';
 const map=()=>Object.create(null);
+const removeAccount=Symbol('remove-account');
 const error=(status,message)=>Object.assign(new Error(message),{status,connect:true});
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const preferenceValues={
@@ -132,6 +133,14 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
  let site;
  try{const parsed=new URL(process.env.SPICIFY_CONNECT_ORIGIN||process.env.SPICIFY_PUBLIC_ORIGIN);if(parsed.protocol==='https:')site=parsed;}catch{}
  const enabled=!publicMode||Boolean(url&&site);
+ const registrationMode=process.env.SPICIFY_REGISTRATION_MODE ?? 'open';
+ const inviteHash=process.env.SPICIFY_INVITE_SHA256 || '';
+ if(!['open','closed','invite'].includes(registrationMode) ||
+   (registrationMode==='invite' && !/^[a-f0-9]{64}$/.test(inviteHash)))
+  throw Error('Configuration des inscriptions Spicify invalide.');
+ const mailKey=process.env.SPICIFY_RESEND_API_KEY;
+ const mailFrom=process.env.SPICIFY_MAIL_FROM;
+ const emailReady=Boolean(publicMode&&enabled&&mailKey&&mailFrom);
  let pool,initialized;
  if(publicMode&&enabled){
   const {Pool}=require('pg');
@@ -140,7 +149,10 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
  }else if(!publicMode)db.exec('CREATE TABLE IF NOT EXISTS connect_accounts (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, data TEXT NOT NULL)');
  async function ensure(){
   if(!pool)return;
-  initialized ||= pool.query('CREATE TABLE IF NOT EXISTS spicify_connect_accounts (id text PRIMARY KEY, username text UNIQUE NOT NULL, data jsonb NOT NULL)')
+  initialized ||= pool.query(`
+   CREATE TABLE IF NOT EXISTS spicify_connect_accounts (id text PRIMARY KEY, username text UNIQUE NOT NULL, data jsonb NOT NULL);
+   CREATE UNIQUE INDEX IF NOT EXISTS spicify_verified_email_v1 ON spicify_connect_accounts ((data->>'email')) WHERE data ? 'email';
+  `)
     .catch(failure=>{initialized=null;throw failure;});
   await initialized;
  }
@@ -148,6 +160,41 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   if(pool){await ensure();return (await pool.query('SELECT id,data FROM spicify_connect_accounts WHERE username=$1',[username])).rows[0];}
   const row=db.prepare('SELECT id,data FROM connect_accounts WHERE username=?').get(username);
   return row?{id:row.id,data:JSON.parse(row.data)}:null;
+ }
+ async function byEmail(email){
+  if(!emailReady||!email)return null;
+  await ensure();
+  return (await pool.query("SELECT id,data FROM spicify_connect_accounts WHERE data ? 'email' AND data->>'email'=$1",[email])).rows[0];
+ }
+ function normalizedEmail(value){
+  const email=typeof value==='string'?value.trim().toLowerCase():'';
+  return email.length<=254&&/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)?email:'';
+ }
+ function issue(doc,field,now,ttl,details={}){
+  if(doc[field]?.sentAt>now-60_000)return null;
+  const secret=crypto.randomBytes(32).toString('base64url');
+  doc[field]={...details,digest:hash(secret),sentAt:now,expires:now+ttl};
+  return secret;
+ }
+ function parseMailLink(input){
+  const match=typeof input==='string'&&/^([a-f0-9-]{36})\.([A-Za-z0-9_-]{43})$/.exec(input);
+  if(!match)throw error(400,'Lien invalide ou expiré.');
+  return {id:match[1],digest:hash(match[2])};
+ }
+ function validMailLink(pending,digest,now){
+  if(!pending||pending.expires<=now||!digestEqual(pending.digest,digest))
+   throw error(400,'Lien invalide ou expiré.');
+ }
+ async function sendAccountMail(to,id,secret,kind){
+  const url=new URL('/',site);
+  url.hash=kind+'='+id+'.'+secret;
+  const label=kind==='verify-email'?'Confirmer mon adresse':'Choisir un nouveau mot de passe';
+  const response=await fetch('https://api.resend.com/emails',{
+   method:'POST',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+mailKey,'Content-Type':'application/json'},
+   body:JSON.stringify({from:mailFrom,to:[to],subject:'Spicify · '+label,text:label+' : '+url.href,
+    html:'<h1 style="color:#e96532">Spicify</h1><p><a href="'+url.href+'">'+label+'</a></p><p>Si tu n’as pas demandé ce lien, tu peux ignorer cet e-mail.</p>'})
+  });
+  if(!response.ok)throw error(503,'Impossible d’envoyer le message pour le moment.');
  }
  async function create(id,username,doc){
   if(pool){await ensure();return (await pool.query('INSERT INTO spicify_connect_accounts(id,username,data) VALUES($1,$2,$3) ON CONFLICT(username) DO NOTHING',[id,username,JSON.stringify(doc)])).rowCount>0;}
@@ -158,7 +205,8 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
    const row=db.prepare('SELECT data FROM connect_accounts WHERE id=?').get(id);
    if(!row)throw error(401,'Session Connect invalide.');
    const doc=safeMaps(JSON.parse(row.data));const result=action(doc);
-   db.prepare('UPDATE connect_accounts SET data=? WHERE id=?').run(JSON.stringify(doc),id);
+   if(result===removeAccount)db.prepare('DELETE FROM connect_accounts WHERE id=?').run(id);
+   else db.prepare('UPDATE connect_accounts SET data=? WHERE id=?').run(JSON.stringify(doc),id);
    return result;
   })();
   await ensure();
@@ -168,7 +216,8 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
    const row=(await client.query('SELECT data FROM spicify_connect_accounts WHERE id=$1 FOR UPDATE',[id])).rows[0];
    if(!row)throw error(401,'Session Connect invalide.');
    const doc=safeMaps(row.data);const result=action(doc);
-   await client.query('UPDATE spicify_connect_accounts SET data=$1 WHERE id=$2',[JSON.stringify(doc),id]);
+   if(result===removeAccount)await client.query('DELETE FROM spicify_connect_accounts WHERE id=$1',[id]);
+   else await client.query('UPDATE spicify_connect_accounts SET data=$1 WHERE id=$2',[JSON.stringify(doc),id]);
    await client.query('COMMIT');return result;
   }catch(failure){await client.query('ROLLBACK').catch(()=>{});throw failure;}
   finally{client.release();}
@@ -180,7 +229,33 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   return mutate(token[1],doc=>{
    const device=Object.values(doc.devices).find(item=>digestEqual(item.token,digest)&&item.expires>now);
    if(!device)throw error(401,'Session Connect expirée ou appareil déconnecté.');
-   sweep(doc,now);return action(doc,device,now);
+   sweep(doc,now);return action(doc,device,now,token[1]);
+  });
+ }
+ function profile(doc){
+  return {username:doc.username,displayName:doc.displayName||doc.username,email:doc.email||null,
+   createdAt:doc.createdAt||null,lastLoginAt:doc.lastLoginAt||null,emailReady};
+ }
+ function sessions(doc,device,now){
+  return Object.values(doc.devices).filter(item=>item.expires>now).map(item=>({
+   id:item.id,name:item.name,type:item.type,createdAt:item.createdAt||null,lastSeen:item.lastSeen,
+   expires:item.expires,current:item.id===device.id
+  }));
+ }
+ function revokeSessions(doc,device){
+  doc.devices=device?Object.assign(map(),{[device.id]:device}):map();
+  Object.assign(doc,{commands:[],activeDevice:device?.id||null,playback:null,transfer:null});
+ }
+ async function reauthenticate(req,action,prepare){
+  const password=req.body?.password;
+  if(typeof password!=='string'||!password||password.length>160)throw error(400,'Saisis ton mot de passe actuel.');
+  const proof=await authenticate(req,(doc,device)=>({deviceId:device.id,salt:doc.salt,derived:doc.derived}));
+  const candidate=(await scrypt(password,proof.salt,64)).toString('hex');
+  if(!digestEqual(candidate,proof.derived))throw error(401,'Mot de passe incorrect.');
+  const prepared=prepare?await prepare():undefined;
+  return authenticate(req,(doc,device,now,id)=>{
+   if(device.id!==proof.deviceId||!digestEqual(candidate,doc.derived))throw error(401,'Reconnecte-toi.');
+   return action(doc,device,now,id,prepared);
   });
  }
  function createDevice(doc,id,input){
@@ -190,7 +265,8 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   if(!existing&&Object.keys(doc.devices).length>=15)throw error(409,'Déconnecte un ancien appareil avant d’en ajouter un autre.');
   const value=crypto.randomBytes(32).toString('base64url');
   const deviceId=existing?.id||crypto.randomUUID();
-  doc.devices[deviceId]={id:deviceId,name:asText(input?.deviceName,48)||existing?.name||type,type,lastSeen:now,
+  doc.lastLoginAt=new Date(now).toISOString();
+  doc.devices[deviceId]={id:deviceId,createdAt:now,name:asText(input?.deviceName,48)||existing?.name||type,type,lastSeen:now,
    token:hash(value),expires:now+SESSION,volumeSupported:false};
   if(!doc.activeDevice)doc.activeDevice=deviceId;
   return {token:id+'.'+value,deviceId,username:doc.username};
@@ -222,28 +298,184 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
  });
  const authLimit=rateLimit({windowMs:15*60000,limit:30,keyGenerator:()=> 'connect',standardHeaders:false,legacyHeaders:false,
   validate:{xForwardedForHeader:false},handler:(req,res)=>res.status(429).json({error:'Trop de tentatives. Réessaie plus tard.'})});
- router.get('/status',(req,res)=>res.json({enabled,cloud:Boolean(pool)}));
+ const accountLimit=rateLimit({windowMs:15*60000,limit:30,keyGenerator:req=>hash(req.get('authorization')||''),
+  standardHeaders:false,legacyHeaders:false,validate:{xForwardedForHeader:false},
+  handler:(req,res)=>res.status(429).json({error:'Trop de tentatives. Réessaie plus tard.'})});
+ router.get('/status',(req,res)=>res.json({enabled,cloud:Boolean(pool),emailReady}));
  router.post('/register',authLimit,wrap(async(req,res)=>{
+  if(registrationMode==='closed')throw error(403,'Les inscriptions sont fermées.');
+  if(registrationMode==='invite'){
+   const invite=req.body?.invite;
+   if(typeof invite!=='string'||!invite||invite.length>128||!digestEqual(hash(invite.trim()),inviteHash))
+    throw error(403,'Un code d’invitation valide est nécessaire.');
+  }
   const username=asText(req.body?.username,36).toLowerCase();
   const password=req.body?.password;
   if(!/^[a-z0-9][a-z0-9._-]{2,35}$/.test(username)||typeof password!=='string'||password.length<12||password.length>160)
    throw error(400,'Choisis un identifiant de 3 à 36 caractères et un mot de passe de 12 caractères minimum.');
   const id=crypto.randomUUID(),salt=crypto.randomBytes(16).toString('hex');
   const derived=(await scrypt(password,salt,64)).toString('hex');
-  const doc={username,salt,derived,devices:map(),commands:[],activeDevice:null,playback:null,transfer:null,
+  const doc={username,salt,derived,createdAt:new Date().toISOString(),devices:map(),commands:[],activeDevice:null,playback:null,transfer:null,
     state:{revision:0,historyClock:0,favorites:map(),playlists:map(),history:map(),preferences:map()}};
+  if(emailReady){
+   const email=normalizedEmail(req.body?.email);
+   if(!email||password!==req.body?.confirmation)
+    throw error(400,'Saisis une adresse e-mail valide et confirme ton mot de passe.');
+   if(await byEmail(email))throw error(409,'Ce compte ne peut pas être créé avec ces informations.');
+   doc.awaitingActivation=true;
+   const secret=issue(doc,'pendingEmail',Date.now(),30*60_000,{email});
+   if(!await create(id,username,doc))throw error(409,'Cet identifiant est déjà pris.');
+   try{await sendAccountMail(email,id,secret,'verify-email');}
+   catch{
+    return res.status(202).json({pendingVerification:true,mailSent:false});
+   }
+   return res.status(202).json({pendingVerification:true,mailSent:true});
+  }
   const credentials=createDevice(doc,id,req.body);
   if(!await create(id,username,doc))throw error(409,'Cet identifiant est déjà pris.');
   res.status(201).json(credentials);
  }));
  router.post('/login',authLimit,wrap(async(req,res)=>{
-  const username=asText(req.body?.username,36).toLowerCase(),password=req.body?.password;
-  const account=await byName(username);
+  const identity=asText(req.body?.username,254).toLowerCase(),password=req.body?.password;
+  const account=identity.includes('@')?await byEmail(normalizedEmail(identity)):await byName(identity);
   if(typeof password!=='string'||!password||password.length>160)throw error(401,'Identifiant ou mot de passe incorrect.');
   const candidate=(await scrypt(password,account?.data.salt||'dummy-connect-salt',64)).toString('hex');
   if(!account||!digestEqual(candidate,account.data.derived))throw error(401,'Identifiant ou mot de passe incorrect.');
-  const credentials=await mutate(account.id,doc=>createDevice(doc,account.id,req.body));
+  const credentials=await mutate(account.id,doc=>{
+   if(!digestEqual(candidate,doc.derived))throw error(401,'Identifiant ou mot de passe incorrect.');
+   if(doc.awaitingActivation){
+    const previous=doc.pendingEmail;
+    const secret=emailReady&&previous?issue(doc,'pendingEmail',Date.now(),30*60_000,{email:previous.email}):null;
+    return {pendingVerification:true,resend:secret?{email:previous.email,secret}:null};
+   }
+   return createDevice(doc,account.id,req.body);
+  });
+  if(credentials.pendingVerification){
+   let mailSent=false;
+   if(credentials.resend){
+    try{
+     await sendAccountMail(credentials.resend.email,account.id,credentials.resend.secret,'verify-email');
+     mailSent=true;
+    }catch{}
+   }
+   return res.status(202).json({pendingVerification:true,mailSent});
+  }
   res.json(credentials);
+ }));
+ router.post('/email-enroll',authLimit,wrap(async(req,res)=>{
+  if(!emailReady)throw error(503,'La vérification par e-mail est indisponible.');
+  const email=normalizedEmail(req.body?.email),password=req.body?.password;
+  if(!email||typeof password!=='string'||!password||password.length>160)
+   throw error(400,'Saisis une adresse valide et ton mot de passe actuel.');
+  const {id,secret}=await reauthenticate(req,(doc,device,now,id)=>{
+   const secret=issue(doc,'pendingEmail',now,30*60_000,{email});
+   if(!secret)throw error(429,'Attends une minute avant de demander un autre e-mail.');
+   return {id,secret};
+  });
+  await sendAccountMail(email,id,secret,'verify-email');
+  res.json({ok:true});
+ }));
+ router.post('/verify-email',authLimit,wrap(async(req,res)=>{
+  if(!emailReady)throw error(503,'La vérification par e-mail est indisponible.');
+  const {id,digest}=parseMailLink(req.body?.token);
+  const password=req.body?.password;
+  if(typeof password!=='string'||!password||password.length>160)throw error(400,'Saisis ton mot de passe actuel.');
+  try{
+   const proof=await mutate(id,doc=>{
+    validMailLink(doc.pendingEmail,digest,Date.now());
+    return {salt:doc.salt,derived:doc.derived};
+   });
+   const candidate=(await scrypt(password,proof.salt,64)).toString('hex');
+   await mutate(id,doc=>{
+    validMailLink(doc.pendingEmail,digest,Date.now());
+    if(!digestEqual(candidate,doc.derived))throw error(401,'Mot de passe incorrect.');
+    delete doc.awaitingActivation;
+    doc.email=doc.pendingEmail.email;
+    delete doc.pendingEmail;
+    delete doc.pendingReset;
+   });
+  }catch(failure){
+   if(failure.code==='23505')throw error(409,'Cette adresse ne peut pas être associée à ce compte.');
+   if(failure.status===401&&!failure.message.includes('Mot de passe'))throw error(400,'Lien invalide ou expiré.');
+   throw failure;
+  }
+  res.json({ok:true});
+ }));
+ router.post('/forgot-password',authLimit,wrap(async(req,res)=>{
+  if(!emailReady)throw error(503,'La récupération par e-mail est indisponible.');
+  const email=normalizedEmail(req.body?.email);
+  if(!email)throw error(400,'Saisis une adresse e-mail valide.');
+  const account=await byEmail(email);
+  if(account){
+   const secret=await mutate(account.id,doc=>doc.email===email?issue(doc,'pendingReset',Date.now(),20*60_000):null);
+   if(secret)void sendAccountMail(email,account.id,secret,'reset-password').catch(()=>console.warn('Envoi de la récupération Connect indisponible.'));
+  }
+  res.json({ok:true});
+ }));
+ router.post('/reset-password',authLimit,wrap(async(req,res)=>{
+  if(!emailReady)throw error(503,'La récupération par e-mail est indisponible.');
+  const {id,digest}=parseMailLink(req.body?.token);
+  const password=req.body?.password;
+  if(typeof password!=='string'||password.length<12||password.length>160||password!==req.body?.confirmation)
+   throw error(400,'Choisis un mot de passe de 12 caractères minimum et confirme-le.');
+  const salt=crypto.randomBytes(16).toString('hex');
+  const derived=(await scrypt(password,salt,64)).toString('hex');
+  try{
+   await mutate(id,doc=>{
+    validMailLink(doc.pendingReset,digest,Date.now());
+    delete doc.pendingReset;
+    delete doc.pendingEmail;
+    Object.assign(doc,{salt,derived,devices:map(),commands:[],activeDevice:null,playback:null,transfer:null});
+   });
+  }catch(failure){
+   if(failure.status===401)throw error(400,'Lien invalide ou expiré.');
+   throw failure;
+  }
+  res.json({ok:true});
+ }));
+ router.post('/account',wrap(async(req,res)=>{
+  const result=await authenticate(req,(doc,device,now)=>({profile:profile(doc),sessions:sessions(doc,device,now)}));
+  res.json(result);
+ }));
+ router.post('/account-profile',accountLimit,wrap(async(req,res)=>{
+  const displayName=asText(req.body?.displayName,64);
+  if(!displayName)throw error(400,'Choisis un nom affiché.');
+  const result=await authenticate(req,doc=>{doc.displayName=displayName;return profile(doc);});
+  res.json(result);
+ }));
+ router.post('/account-export',accountLimit,wrap(async(req,res)=>{
+  const result=await reauthenticate(req,(doc,device,now)=>({
+   format:'spicify-connect-export',version:1,exportedAt:new Date(now).toISOString(),
+   profile:profile(doc),sessions:sessions(doc,device,now),library:doc.state,
+   playback:doc.playback||null
+  }));
+  res.json(result);
+ }));
+ router.post('/account-password',accountLimit,wrap(async(req,res)=>{
+  const next=req.body?.newPassword;
+  if(typeof next!=='string'||next.length<12||next.length>160||next!==req.body?.confirmation)
+   throw error(400,'Choisis un nouveau mot de passe de 12 caractères minimum et confirme-le.');
+  await reauthenticate(req,(doc,device,now,id,credentials)=>{
+   Object.assign(doc,credentials);
+   delete doc.pendingReset;
+   delete doc.pendingEmail;
+   revokeSessions(doc,device);
+  },async()=>{
+   const salt=crypto.randomBytes(16).toString('hex');
+   return {salt,derived:(await scrypt(next,salt,64)).toString('hex')};
+  });
+  res.json({ok:true});
+ }));
+ router.post('/account-logout-all',accountLimit,wrap(async(req,res)=>{
+  await reauthenticate(req,doc=>revokeSessions(doc));
+  res.json({ok:true});
+ }));
+ router.post('/account-delete',accountLimit,wrap(async(req,res)=>{
+  await reauthenticate(req,doc=>{
+   if(req.body?.confirmation!==doc.username)throw error(400,'Confirme avec ton identifiant exact.');
+   return removeAccount;
+  });
+  res.json({ok:true});
  }));
  router.post('/sync',wrap(async(req,res)=>{
   const diff=changes(req.body?.changes),acks=Array.isArray(req.body?.acks)?req.body.acks.slice(0,24):[];

@@ -187,20 +187,8 @@
     button.onclick=action;
     return button;
   }
-  function groups(kind, library) {
-    const result = new Map();
-    for (const track of library) {
-      const name = kind === 'albums' ? track.album : track.artist;
-      if (!name) continue;
-      const key = normalize(kind === 'albums' ? name + ' · ' + track.artist : name);
-      if (!result.has(key)) result.set(key,{name,tracks:[]});
-      result.get(key).tracks.push(track);
-    }
-    return [...result.values()];
-  }
-  function selectGroup(kind,group) {
-    view=kind; groupSelection=group; search.value=''; render();
-  }
+  const groups=(kind,library)=>window.spicifyNavigation.groups(kind,library);
+  const selectGroup=(kind,group)=>window.spicifyNavigation.open(kind,group);
   function groupCard(kind,group) {
     const track=group.tracks.find(track=>track.artwork) || group.tracks[0];
     const hint=kind==='albums' ? track.artist : group.tracks.length + text(' titre(s)',' song(s)');
@@ -302,6 +290,7 @@
       $('count').textContent=String(entries.length);
     }
     const group=groupView?groupSelection:null;
+    window.spicifyNavigation.groupDetails(view,group);
     const list=searching?null:activePlaylist();
     tint(header,group?.tracks.find(track=>track.artwork)?.artwork || (list ? playlistCover(list) : null));
     const page=(searching?'search':view)+String(group?.name||'');
@@ -324,13 +313,25 @@
     const row=event.target.closest('.track-row');
     if(!row||!context.showPopover) return;
     event.preventDefault();
-    const actions=[row.querySelector('.track-main'),...row.querySelectorAll('.track-actions button[aria-label]')].filter(Boolean);
+    const actions=[row.querySelector('.track-title-link'),...row.querySelectorAll('.track-actions button'),...row.querySelectorAll('.music-link')].filter(Boolean);
     context.replaceChildren(...actions.map((action,index)=>{
-      const label=index===0?t('Lecture'):(action.title||action.getAttribute('aria-label'));
+      const label=index===0?t('Lecture'):(action.title||action.getAttribute('aria-label')||action.textContent);
       const item=element('button','',label);
       item.onclick=()=>{context.hidePopover();action.click();};
       return item;
     }));
+    const next=element('button','','Lire ensuite');
+    next.onclick=()=>{
+      context.hidePopover();
+      const id=row.dataset.trackId;
+      if(id===current)return;
+      const previous=queue.indexOf(id);
+      if(previous>=0)queue.splice(previous,1);
+      queue.unshift(id);
+      renderQueue();
+      notice('Titre ajouté en tête de la file.');
+    };
+    context.insertBefore(next,context.children[1]||null);
     context.style.left=Math.max(8,Math.min(event.clientX,innerWidth-225))+'px';
     context.style.top=Math.max(8,Math.min(event.clientY,innerHeight-190))+'px';
     context.showPopover(); context.querySelector('button')?.focus();

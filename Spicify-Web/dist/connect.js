@@ -158,9 +158,123 @@
   $('connect-host-label').hidden=!localHost;
   $('connect-device-name').value=nameDefaults[deviceType];
   $('connect-host').value=read('connect-origin','');
+  function accountForm(id,submit){
+    const target=$(id);
+    target.onsubmit=async event=>{
+      event.preventDefault();
+      const button=event.submitter;
+      const message=target.querySelector('[role=status]');
+      if(button)button.disabled=true;
+      message.textContent='Envoi en cours…';
+      try{const result=await submit(Object.fromEntries(new FormData(target)),button?.value);if(result!==undefined){message.textContent=result;target.reset();}}
+      catch(error){message.textContent=error.message;}
+      finally{if(button)button.disabled=false;}
+    };
+  }
+  async function loadAccount(){
+    const summary=$('connect-account-summary');
+    summary.textContent='Chargement…';
+    $('connect-account-sessions').replaceChildren();
+    try{
+      const data=await request('account',{});
+      const {username,displayName,email,createdAt}=data.profile;
+      const date=createdAt?new Intl.DateTimeFormat(uiLanguage,{dateStyle:'medium'}).format(new Date(createdAt)):'';
+      summary.textContent=['@'+username,email?'E-mail vérifié : '+email:'Adresse e-mail à vérifier',date?'Compte créé le '+date:''].filter(Boolean).join(' · ');
+      const input=$('connect-account-profile').elements.namedItem('displayName');
+      input.defaultValue=displayName;
+      input.value=displayName;
+      for(const device of data.sessions){
+        const row=element('li','',device.name+' · '+device.type+(device.current?' · Cet appareil':''));
+        if(!device.current){
+          const remove=element('button','','Déconnecter');
+          remove.type='button';
+          remove.onclick=async()=>{
+            try{await request('device',{action:'disconnect',target:device.id});await loadAccount();}
+            catch(error){summary.textContent=error.message;}
+          };
+          row.append(' ',remove);
+        }
+        $('connect-account-sessions').append(row);
+      }
+    }catch(error){summary.textContent=error.message;}
+  }
+  $('connect-account').ontoggle=event=>{if(event.currentTarget.open)void loadAccount();};
+  accountForm('connect-account-profile',async values=>{
+    await request('account-profile',values);
+    await loadAccount();
+    return 'Nom affiché enregistré.';
+  });
+  accountForm('connect-account-password',async values=>{
+    await request('account-password',values);
+    await loadAccount();
+    return 'Mot de passe modifié. Les autres appareils ont été déconnectés.';
+  });
+  accountForm('connect-account-security',async (values,action)=>{
+    if(action==='account-logout-all'){
+      if(!confirm('Déconnecter tous les appareils, y compris celui-ci ?'))return '';
+      await request(action,values);
+      restoreLocal('Tous les appareils ont été déconnectés.');
+      return;
+    }
+    const data=await request('account-export',values);
+    const href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    const link=element('a','','');
+    link.href=href;
+    link.download='spicify-compte.json';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(href),1000);
+    return 'Export téléchargé.';
+  });
+  accountForm('connect-account-delete',async values=>{
+    if(!confirm('Supprimer définitivement ton compte Spicify Connect ?'))return '';
+    await request('account-delete',values);
+    restoreLocal('Ton compte Connect a été supprimé.');
+  });
+  accountForm('connect-enroll-form',async values=>{
+    await request('email-enroll',values);
+    return 'Ouvre le lien reçu par e-mail pour vérifier ton adresse.';
+  });
+  accountForm('connect-forgot-form',async values=>{
+    const origin=localHost?connectionUrl($('connect-host').value.trim()):'';
+    await request('forgot-password',values,{origin});
+    return 'Si cette adresse est associée à un compte, tu recevras un lien.';
+  });
+  const mailLink=/^#(verify-email|reset-password)=([a-f0-9-]{36}\.[A-Za-z0-9_-]{43})$/.exec(location.hash);
+  if(mailLink){
+    window.history.replaceState(null,'',location.pathname+location.search);
+    const [,action,token]=mailLink;
+    const reset=action==='reset-password';
+    const fields=$('connect-email-passwords');
+    fields.hidden=fields.disabled=!reset;
+    const verifyPassword=$('connect-verify-password');
+    verifyPassword.hidden=verifyPassword.querySelector('input').disabled=reset;
+    if(reset)$('connect-email-title').textContent='Réinitialiser mon mot de passe';
+    accountForm('connect-email-link-form',async values=>{
+      await request(action,{...values,token},{});
+      $('connect-email-link-form').querySelector('button').hidden=true;
+      verifyPassword.hidden=verifyPassword.querySelector('input').disabled=true;
+      fields.hidden=fields.disabled=true;
+      return reset?'Mot de passe modifié. Reconnecte-toi sur tes appareils.':'Adresse vérifiée.';
+    });
+    $('connect-email-link').showModal();
+  }
+  $('connect-show-password').onchange=event=>{
+    $('connect-password').type=event.currentTarget.checked?'text':'password';
+  };
   form.onsubmit=async event=>{
     event.preventDefault();
     const button=event.submitter;
+    const registering=button?.value==='register';
+    const fields=$('connect-register-fields');
+    if(registering&&fields.hidden){
+      fields.hidden=fields.disabled=false;
+      $('connect-password').autocomplete='new-password';
+      $('connect-register-email').focus();
+      return;
+    }
+    if(!form.reportValidity())return;
     if(button)button.disabled=true;
     try{
       const origin=localHost?connectionUrl($('connect-host').value.trim()):'';
@@ -169,9 +283,24 @@
       const action=button?.value==='register'?'register':'login';
       const username=$('connect-name').value.trim().toLowerCase();
       const last=read('connect-last-device',null);
-      const connection=await request(action,{username,password,type:deviceType,deviceName:$('connect-device-name').value,
+      const connection=await request(action,{username,password,...(action==='register'?{invite:$('connect-invite').value,email:$('connect-register-email').value,confirmation:$('connect-register-confirmation').value}:{}),type:deviceType,deviceName:$('connect-device-name').value,
         deviceId:last?.origin===origin&&last?.username===username?last.deviceId:undefined},{origin});
+      if(connection.pendingVerification){
+        status.textContent=connection.mailSent?'Ouvre le lien reçu par e-mail pour activer ton compte.':'Vérification en attente. Réessaie de te connecter avec ton pseudo dans une minute pour renvoyer le lien.';
+        fields.hidden=fields.disabled=true;
+        $('connect-password').autocomplete='current-password';
+        $('connect-register-confirmation').value='';
+        $('connect-register-email').value='';
+        $('connect-password').value='';
+        $('connect-invite').value='';
+        $('connect-show-password').checked=false;
+        $('connect-password').type='password';
+        return;
+      }
       $('connect-password').value='';
+      $('connect-invite').value='';
+      $('connect-show-password').checked=false;
+      $('connect-password').type='password';
       save('connect-local-before',localCopy());
       session={...connection,origin};
       if(!saveSession(session)&&desktop){session=null;throw Error('Le stockage sécurisé de Windows est indisponible.');}save('connect-origin',origin);
@@ -366,7 +495,7 @@
   function showConnection(){
     $('open-connect').classList.toggle('is-connected',Boolean(session&&online));
     if(!panel.open)return;
-    form.hidden=Boolean(session);main.hidden=!session;
+    form.hidden=Boolean(session);main.hidden=!session;$('connect-forgot').hidden=Boolean(session);
     if(!session){status.textContent=lastMessage||'Utilise le même compte sur tes appareils.';return;}
     status.textContent=[session.username,online?locale('Synchronisé','Synced'):locale('Connexion en cours…','Connecting…'),lastMessage||snapshot?.feedback].filter(Boolean).join(' · ');
     const devices=$('connect-devices');devices.replaceChildren();
