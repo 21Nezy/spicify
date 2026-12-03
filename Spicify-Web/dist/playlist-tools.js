@@ -291,7 +291,7 @@
         if (ids.length > 500) throw new Error('Choisis 500 titres maximum.');
         const list = window.privateApiReady && !window.spicifyConnectActive && ids.every(id=>serverIds.has(id)) && !tracks().some(track=>track.local && selection.has(track.id))
           ? await api('/api/playlists',{method:'POST',body:JSON.stringify({name,ids})})
-          : makeLocalPlaylist(name,ids);
+          : {id:'playlist-' + crypto.randomUUID(),name,ids};
         playlists.push(list);
         save('playlists',playlists);
         view = list.id;

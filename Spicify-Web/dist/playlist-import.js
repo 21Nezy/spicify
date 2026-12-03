@@ -72,7 +72,7 @@
         const name = String(list.name || '').trim().slice(0, 80) || 'Playlist importée';
         const result = window.privateApiReady && !window.spicifyConnectActive && [...ids].every(id=>catalogue.some(track=>track.id===id))
           ? await api('/api/playlists', {method:'POST',body:JSON.stringify({name,ids:[...ids]})})
-          : makeLocalPlaylist(name,[...ids]);
+          : {id:'playlist-'+crypto.randomUUID(),name,ids:[...ids]};
         playlists.push(result);
         view = result.id;
         created++;
