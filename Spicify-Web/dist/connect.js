@@ -158,6 +158,61 @@
   $('connect-host-label').hidden=!localHost;
   $('connect-device-name').value=nameDefaults[deviceType];
   $('connect-host').value=read('connect-origin','');
+  const menu=$('account-menu');
+  function openAccount(section){
+    menu.open=false;
+    $('open-connect').click();
+    if(!session)return;
+    $('connect-account').open=true;
+    if(section==='security')$('connect-totp').open=true;
+    if(section==='devices')$('connect-devices-heading').focus();
+  }
+  $('account-menu-account').onclick=()=>openAccount('account');
+  $('account-menu-security').onclick=()=>openAccount('security');
+  $('account-menu-devices').onclick=()=>openAccount('devices');
+  for(const [action,target] of [['recap','open-recap'],['settings','settings'],['logout','connect-logout'],['admin','manage-library']]){
+   $('account-menu-'+action).onclick=()=>{menu.open=false;$(target)?.click();};
+  }
+  menu.ontoggle=()=>{
+    if(!menu.open)return;
+    $('account-menu-admin').hidden=true;
+    fetch('/api/admin/library/session',{signal:AbortSignal.timeout(3500)})
+      .then(response=>response.ok?response.json():null)
+      .then(result=>{if(menu.open)$('account-menu-admin').hidden=!result?.authorized;}).catch(()=>{});
+  };
+  document.addEventListener('pointerdown',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;});
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&menu.open){menu.open=false;$('account-menu-trigger').focus();}
+  });
+  const accountEntry=element('button','','Ouvrir mon compte');
+  accountEntry.type='button';
+  accountEntry.onclick=()=>{$('settings-dialog').close();openAccount('account');};
+  const attachAccountEntry=()=>{
+    const account=[...document.querySelectorAll('.settings-category')].find(section=>section.querySelector('#profile-select'));
+    account?.append(accountEntry);
+  };
+  attachAccountEntry();
+
+  function authMode(register){
+    const fields=$('connect-register-fields');
+    fields.hidden=fields.disabled=!register;
+    $('connect-password').autocomplete=register?'new-password':'current-password';
+    $('connect-tab-login').setAttribute('aria-pressed',String(!register));
+    $('connect-tab-register').setAttribute('aria-pressed',String(register));
+    form.querySelector('[value=login]').hidden=register;
+    form.querySelector('[value=register]').hidden=!register;
+    $('connect-password-strength').hidden=!register;
+    $('connect-login-factor').hidden=true;
+    $('connect-login-code').disabled=true;$('connect-login-code').value='';
+    status.textContent='';
+  }
+  $('connect-tab-login').onclick=()=>authMode(false);
+  $('connect-tab-register').onclick=()=>authMode(true);
+  $('connect-password').addEventListener('input',()=>{
+    const input=$('connect-password').value;
+    $('connect-password-strength').textContent=input.length<12?'Utilise au moins 12 caractères.':input.length<16?'Longueur minimale atteinte.':'Mot de passe long.';
+  });
+
   function accountForm(id,submit){
     const target=$(id);
     target.onsubmit=async event=>{
@@ -178,6 +233,11 @@
     try{
       const data=await request('account',{});
       const {username,displayName,email,createdAt}=data.profile;
+      $('account-menu-name').textContent=displayName||username;
+      updateSecurity(data.profile);
+      $('connect-login-audit').replaceChildren(...(data.loginAudit||[]).map(entry=>element('li','',
+        new Date(entry.at).toLocaleString(uiLanguage)+' · '+entry.name+' · '+entry.type)));
+      if(!data.loginAudit?.length)$('connect-login-audit').append(element('li','','Aucune connexion enregistrée.'));
       const date=createdAt?new Intl.DateTimeFormat(uiLanguage,{dateStyle:'medium'}).format(new Date(createdAt)):'';
       summary.textContent=['@'+username,email?'E-mail vérifié : '+email:'Adresse e-mail à vérifier',date?'Compte créé le '+date:''].filter(Boolean).join(' · ');
       const input=$('connect-account-profile').elements.namedItem('displayName');
@@ -185,6 +245,17 @@
       input.value=displayName;
       for(const device of data.sessions){
         const row=element('li','',device.name+' · '+device.type+(device.current?' · Cet appareil':''));
+        const activity=element('small','',' · '+new Date(device.lastSeen).toLocaleString(uiLanguage));
+        row.append(activity);
+        const rename=element('button','','Renommer');
+        rename.type='button';
+        rename.onclick=async()=>{
+          const name=prompt('Nom de l’appareil',device.name)?.trim();
+          if(!name)return;
+          try{await request('device',{action:'rename',target:device.id,name});await loadAccount();}
+          catch(error){summary.textContent=error.message;}
+        };
+        row.append(' ',rename);
         if(!device.current){
           const remove=element('button','','Déconnecter');
           remove.type='button';
@@ -198,6 +269,58 @@
       }
     }catch(error){summary.textContent=error.message;}
   }
+  function updateSecurity(profile){
+    $('connect-totp-state').textContent=profile.mfaEnabled
+      ? 'Activée · '+profile.recoveryRemaining+' code(s) de récupération restant(s).'
+      : profile.mfaAvailable?'Désactivée.':'Configuration serveur requise pour activer la double authentification.';
+    $('connect-totp-start').hidden=!profile.mfaAvailable||profile.mfaEnabled;
+    $('connect-totp-disable').hidden=!profile.mfaAvailable||!profile.mfaEnabled;
+    for(const id of ['connect-account-password','connect-account-security','connect-account-delete','connect-enroll-form','connect-totp-disable']){
+      const target=$(id);
+      let label=target.querySelector('.account-factor');
+      if(!label){
+        label=element('label','account-factor','Code de sécurité ou de récupération');
+        const field=element('input','','');field.name='securityCode';field.maxLength=24;field.autocomplete='one-time-code';
+        label.append(field);target.insertBefore(label,target.querySelector('button'));
+      }
+      label.hidden=!profile.mfaEnabled;
+      const field=label.querySelector('input');field.disabled=!profile.mfaEnabled;field.required=profile.mfaEnabled;
+    }
+  }
+  function clearTotpSetup(){
+    $('connect-totp-confirm').hidden=true;
+    $('connect-totp-confirm').reset();
+    $('connect-totp-qr').removeAttribute('src');$('connect-totp-secret').textContent='';
+  }
+  accountForm('connect-totp-start',async values=>{
+    const setup=await request('account-totp-start',values);
+    $('connect-totp-qr').src=setup.qr;
+    $('connect-totp-secret').textContent=setup.secret;
+    $('connect-totp-confirm').hidden=false;
+    $('connect-totp-confirm').elements.namedItem('activationCode').focus();
+    return 'Ajoute Spicify dans ton application d’authentification.';
+  });
+  accountForm('connect-totp-confirm',async values=>{
+    const result=await request('account-totp-confirm',values);
+    clearTotpSetup();
+    $('connect-recovery-codes').textContent=result.codes.join('\n');
+    $('connect-recovery').hidden=false;
+    await loadAccount();
+    return 'Double authentification activée.';
+  });
+  accountForm('connect-totp-disable',async values=>{
+    if(!confirm('Désactiver la double authentification de ton compte ?'))return '';
+    await request('account-totp-disable',values);
+    clearTotpSetup();
+    $('connect-recovery').hidden=true;$('connect-recovery-codes').textContent='';
+    await loadAccount();
+    return 'Double authentification désactivée.';
+  });
+  panel.addEventListener('close',()=>{
+    clearTotpSetup();
+    $('connect-recovery').hidden=true;$('connect-recovery-codes').textContent='';
+    for(const field of panel.querySelectorAll('input[type=password],input[autocomplete=one-time-code]'))field.value='';
+  });
   $('connect-account').ontoggle=event=>{if(event.currentTarget.open)void loadAccount();};
   accountForm('connect-account-profile',async values=>{
     await request('account-profile',values);
@@ -283,9 +406,15 @@
       const action=button?.value==='register'?'register':'login';
       const username=$('connect-name').value.trim().toLowerCase();
       const last=read('connect-last-device',null);
-      const connection=await request(action,{username,password,...(action==='register'?{invite:$('connect-invite').value,email:$('connect-register-email').value,confirmation:$('connect-register-confirmation').value}:{}),type:deviceType,deviceName:$('connect-device-name').value,
+      const connection=await request(action,{username,password,securityCode:$('connect-login-code').value,...(action==='register'?{invite:$('connect-invite').value,email:$('connect-register-email').value,confirmation:$('connect-register-confirmation').value}:{}),type:deviceType,deviceName:$('connect-device-name').value,
         deviceId:last?.origin===origin&&last?.username===username?last.deviceId:undefined},{origin});
+      if(connection.requiresTotp){
+        $('connect-login-factor').hidden=false;$('connect-login-code').disabled=false;
+        $('connect-login-code').focus();status.textContent='Saisis ton code de double authentification ou un code de récupération.';
+        return;
+      }
       if(connection.pendingVerification){
+        authMode(false);
         status.textContent=connection.mailSent?'Ouvre le lien reçu par e-mail pour activer ton compte.':'Vérification en attente. Réessaie de te connecter avec ton pseudo dans une minute pour renvoyer le lien.';
         fields.hidden=fields.disabled=true;
         $('connect-password').autocomplete='current-password';
@@ -298,6 +427,7 @@
         return;
       }
       $('connect-password').value='';
+      $('connect-login-code').value='';
       $('connect-invite').value='';
       $('connect-show-password').checked=false;
       $('connect-password').type='password';
@@ -307,7 +437,7 @@
       save('connect-last-device',{origin,username,deviceId:session.deviceId});
       save('connect-checkpoint',null);
       revision=-1;revisionCache=-1;baseline=null;firstMerge=merge;firstPreferences=merge&&action==='register';
-      window.spicifyConnectActive=true;showConnection();acquire();
+      window.spicifyConnectActive=true;showConnection();acquire();void loadAccount();
     }catch(error){status.textContent=error.message;}
     finally{if(button)button.disabled=false;}
   };
@@ -493,6 +623,9 @@
     return async()=>{try{await action();}catch(error){lastMessage=error.message;showConnection();}};
   }
   function showConnection(){
+    for(const id of ['security','devices','logout'])$('account-menu-'+id).hidden=!session;
+    $('account-menu-name').textContent=(session&&(snapshot?.displayName||window.spicifyProfileName||session.username))||'Spicify';
+    $('account-menu-account').textContent=session?'Mon compte':'Se connecter';
     $('open-connect').classList.toggle('is-connected',Boolean(session&&online));
     if(!panel.open)return;
     form.hidden=Boolean(session);main.hidden=!session;$('connect-forgot').hidden=Boolean(session);
@@ -571,7 +704,7 @@
   };
   $('open-connect').onclick=()=>{
     if(!panel.open)panel.showModal();
-    showConnection();schedule(0);
+    showConnection();schedule(0);if(session)void loadAccount();
   };
   lastMessage=read('connect-flash','');save('connect-flash',null);
   if(session)acquire();else if(lastMessage)notice(lastMessage);

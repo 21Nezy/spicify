@@ -1,4 +1,5 @@
 const crypto=require('node:crypto');
+const totp=require('./totp');
 const {promisify}=require('node:util');
 const {rateLimit}=require('express-rate-limit');
 const scrypt=promisify(crypto.scrypt);
@@ -140,6 +141,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   throw Error('Configuration des inscriptions Spicify invalide.');
  const mailKey=process.env.SPICIFY_RESEND_API_KEY;
  const mailFrom=process.env.SPICIFY_MAIL_FROM;
+ const totpKey=totp.configKey(process.env.SPICIFY_TOTP_KEY);
  const emailReady=Boolean(publicMode&&enabled&&mailKey&&mailFrom);
  let pool,initialized;
  if(publicMode&&enabled){
@@ -196,6 +198,16 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   });
   if(!response.ok)throw error(503,'Impossible d’envoyer le message pour le moment.');
  }
+ function securityMail(to,action){
+  if(!emailReady||!to)return;
+  void fetch('https://api.resend.com/emails',{
+   method:'POST',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+mailKey,'Content-Type':'application/json'},
+   body:JSON.stringify({from:mailFrom,to:[to],subject:'Spicify · Modification de sécurité',
+    text:'Spicify : '+action+' Si tu n’es pas à l’origine de cette modification, consulte la sécurité de ton compte.',
+    html:'<h1 style="color:#e96532">Spicify</h1><p>'+action+'</p><p>Si tu n’es pas à l’origine de cette modification, consulte la sécurité de ton compte.</p>'})
+  }).then(response=>{if(!response.ok)console.warn('Notification de sécurité Connect indisponible.');})
+    .catch(()=>console.warn('Notification de sécurité Connect indisponible.'));
+ }
  async function create(id,username,doc){
   if(pool){await ensure();return (await pool.query('INSERT INTO spicify_connect_accounts(id,username,data) VALUES($1,$2,$3) ON CONFLICT(username) DO NOTHING',[id,username,JSON.stringify(doc)])).rowCount>0;}
   return Boolean(db.prepare('INSERT OR IGNORE INTO connect_accounts(id,username,data) VALUES(?,?,?)').run(id,username,JSON.stringify(doc)).changes);
@@ -234,7 +246,8 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
  }
  function profile(doc){
   return {username:doc.username,displayName:doc.displayName||doc.username,email:doc.email||null,
-   createdAt:doc.createdAt||null,lastLoginAt:doc.lastLoginAt||null,emailReady};
+   createdAt:doc.createdAt||null,lastLoginAt:doc.lastLoginAt||null,emailReady,
+   mfaEnabled:Boolean(doc.mfa),mfaAvailable:Boolean(totpKey),recoveryRemaining:doc.mfa?.recovery?.length||0};
  }
  function sessions(doc,device,now){
   return Object.values(doc.devices).filter(item=>item.expires>now).map(item=>({
@@ -246,6 +259,27 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   doc.devices=device?Object.assign(map(),{[device.id]:device}):map();
   Object.assign(doc,{commands:[],activeDevice:device?.id||null,playback:null,transfer:null});
  }
+ function secondFactor(doc,id,now,code){
+  if(!doc.mfa)return null;
+  if(!totpKey)return {status:503,message:'La double authentification est temporairement indisponible.'};
+  if(doc.mfa.lockedUntil>now)return {status:429,message:'Trop de codes incorrects. Réessaie dans quelques minutes.'};
+  if(typeof code!=='string'||!code.trim())return {status:401,required:true,message:'Saisis ton code de sécurité.'};
+  let step;
+  try{step=totp.acceptedStep(totp.open(totpKey,id,doc.mfa.secret),code.trim(),now,doc.mfa.lastStep);}
+  catch{return {status:503,message:'La double authentification est temporairement indisponible.'};}
+  if(step!==null||totp.burnRecovery(doc.mfa.recovery,code)){
+   if(step!==null)doc.mfa.lastStep=step;
+   doc.mfa.failed=0;delete doc.mfa.lockedUntil;
+   return null;
+  }
+  doc.mfa.failed=(doc.mfa.failed||0)+1;
+  if(doc.mfa.failed>=5){doc.mfa.failed=0;doc.mfa.lockedUntil=now+5*60_000;}
+  return {status:401,message:'Code incorrect, expiré ou déjà utilisé.'};
+ }
+ function requireSecondFactor(result){
+  if(result?.factorFailure)throw error(result.factorFailure.status,result.factorFailure.message);
+  return result;
+ }
  async function reauthenticate(req,action,prepare){
   const password=req.body?.password;
   if(typeof password!=='string'||!password||password.length>160)throw error(400,'Saisis ton mot de passe actuel.');
@@ -253,10 +287,13 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   const candidate=(await scrypt(password,proof.salt,64)).toString('hex');
   if(!digestEqual(candidate,proof.derived))throw error(401,'Mot de passe incorrect.');
   const prepared=prepare?await prepare():undefined;
-  return authenticate(req,(doc,device,now,id)=>{
+  const result=await authenticate(req,(doc,device,now,id)=>{
    if(device.id!==proof.deviceId||!digestEqual(candidate,doc.derived))throw error(401,'Reconnecte-toi.');
+   const failure=secondFactor(doc,id,now,req.body?.securityCode);
+   if(failure)return {factorFailure:failure};
    return action(doc,device,now,id,prepared);
   });
+  return requireSecondFactor(result);
  }
  function createDevice(doc,id,input){
   const now=Date.now();
@@ -266,6 +303,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   const value=crypto.randomBytes(32).toString('base64url');
   const deviceId=existing?.id||crypto.randomUUID();
   doc.lastLoginAt=new Date(now).toISOString();
+  doc.loginAudit=[{at:doc.lastLoginAt,name:asText(input?.deviceName,48)||type,type},...(doc.loginAudit||[])].slice(0,25);
   doc.devices[deviceId]={id:deviceId,createdAt:now,name:asText(input?.deviceName,48)||existing?.name||type,type,lastSeen:now,
    token:hash(value),expires:now+SESSION,volumeSupported:false};
   if(!doc.activeDevice)doc.activeDevice=deviceId;
@@ -348,8 +386,12 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
     const secret=emailReady&&previous?issue(doc,'pendingEmail',Date.now(),30*60_000,{email:previous.email}):null;
     return {pendingVerification:true,resend:secret?{email:previous.email,secret}:null};
    }
+   const failure=secondFactor(doc,account.id,Date.now(),req.body?.securityCode);
+   if(failure)return {factorFailure:failure};
    return createDevice(doc,account.id,req.body);
   });
+  if(credentials.factorFailure?.required)return res.status(202).json({requiresTotp:true});
+  requireSecondFactor(credentials);
   if(credentials.pendingVerification){
    let mailSent=false;
    if(credentials.resend){
@@ -386,14 +428,17 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
     return {salt:doc.salt,derived:doc.derived};
    });
    const candidate=(await scrypt(password,proof.salt,64)).toString('hex');
-   await mutate(id,doc=>{
+   const previousEmail=await mutate(id,doc=>{
     validMailLink(doc.pendingEmail,digest,Date.now());
     if(!digestEqual(candidate,doc.derived))throw error(401,'Mot de passe incorrect.');
     delete doc.awaitingActivation;
+    const previousEmail=doc.email;
     doc.email=doc.pendingEmail.email;
     delete doc.pendingEmail;
     delete doc.pendingReset;
+    return previousEmail;
    });
+   securityMail(previousEmail,'L’adresse e-mail de ton compte a été modifiée.');
   }catch(failure){
    if(failure.code==='23505')throw error(409,'Cette adresse ne peut pas être associée à ce compte.');
    if(failure.status===401&&!failure.message.includes('Mot de passe'))throw error(400,'Lien invalide ou expiré.');
@@ -434,7 +479,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   res.json({ok:true});
  }));
  router.post('/account',wrap(async(req,res)=>{
-  const result=await authenticate(req,(doc,device,now)=>({profile:profile(doc),sessions:sessions(doc,device,now)}));
+  const result=await authenticate(req,(doc,device,now)=>({profile:profile(doc),sessions:sessions(doc,device,now),loginAudit:doc.loginAudit||[]}));
   res.json(result);
  }));
  router.post('/account-profile',accountLimit,wrap(async(req,res)=>{
@@ -446,7 +491,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
  router.post('/account-export',accountLimit,wrap(async(req,res)=>{
   const result=await reauthenticate(req,(doc,device,now)=>({
    format:'spicify-connect-export',version:1,exportedAt:new Date(now).toISOString(),
-   profile:profile(doc),sessions:sessions(doc,device,now),library:doc.state,
+   profile:profile(doc),sessions:sessions(doc,device,now),loginAudit:doc.loginAudit||[],library:doc.state,
    playback:doc.playback||null
   }));
   res.json(result);
@@ -455,15 +500,58 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   const next=req.body?.newPassword;
   if(typeof next!=='string'||next.length<12||next.length>160||next!==req.body?.confirmation)
    throw error(400,'Choisis un nouveau mot de passe de 12 caractères minimum et confirme-le.');
-  await reauthenticate(req,(doc,device,now,id,credentials)=>{
+  const email=await reauthenticate(req,(doc,device,now,id,credentials)=>{
    Object.assign(doc,credentials);
    delete doc.pendingReset;
    delete doc.pendingEmail;
    revokeSessions(doc,device);
+   return doc.email;
   },async()=>{
    const salt=crypto.randomBytes(16).toString('hex');
    return {salt,derived:(await scrypt(next,salt,64)).toString('hex')};
   });
+  securityMail(email,'Le mot de passe de ton compte a été modifié.');
+  res.json({ok:true});
+ }));
+ router.post('/account-totp-start',accountLimit,wrap(async(req,res)=>{
+  if(!totpKey)throw error(503,'La double authentification doit être configurée sur le serveur.');
+  const result=await reauthenticate(req,(doc,device,now,id)=>{
+   if(doc.mfa)throw error(409,'La double authentification est déjà activée.');
+   const secret=crypto.randomBytes(20);
+   doc.pendingMfa={secret:totp.seal(totpKey,id,secret),expires:now+10*60_000,failed:0,device:device.id};
+   return {secret:totp.base32(secret),username:doc.username};
+  });
+  const label=encodeURIComponent('Spicify:'+result.username);
+  const uri='otpauth://totp/'+label+'?secret='+result.secret+'&issuer=Spicify&algorithm=SHA1&digits=6&period=30';
+  const qr=await require('qrcode').toDataURL(uri,{errorCorrectionLevel:'M',width:240,margin:4});
+  res.json({secret:result.secret,qr});
+ }));
+ router.post('/account-totp-confirm',accountLimit,wrap(async(req,res)=>{
+  if(!totpKey)throw error(503,'La double authentification est indisponible.');
+  const result=await reauthenticate(req,(doc,device,now,id)=>{
+   const pending=doc.pendingMfa;
+   if(doc.mfa||!pending||pending.expires<=now||pending.device!==device.id||
+      pending.failed>=5)return {factorFailure:{status:409,message:'Recommence la configuration du code.'}};
+   const step=totp.acceptedStep(totp.open(totpKey,id,pending.secret),req.body?.activationCode,now);
+   if(step===null){pending.failed++;return {factorFailure:{status:401,message:'Code incorrect ou expiré.'}};}
+   const {codes,digests}=totp.recoveryCodes();
+   doc.mfa={secret:pending.secret,lastStep:step,recovery:digests,failed:0};
+   delete doc.pendingMfa;
+   delete doc.pendingEmail;
+   revokeSessions(doc,device);
+   return {codes,email:doc.email};
+  });
+  securityMail(result.email,'La double authentification est activée.');
+  res.json({codes:result.codes});
+ }));
+ router.post('/account-totp-disable',accountLimit,wrap(async(req,res)=>{
+  const email=await reauthenticate(req,(doc,device)=>{
+   if(!doc.mfa)throw error(409,'La double authentification est déjà désactivée.');
+   delete doc.mfa;delete doc.pendingMfa;delete doc.pendingEmail;
+   revokeSessions(doc,device);
+   return doc.email;
+  });
+  securityMail(email,'La double authentification est désactivée.');
   res.json({ok:true});
  }));
  router.post('/account-logout-all',accountLimit,wrap(async(req,res)=>{
@@ -508,7 +596,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
     if(patchId)device.lastPatch=patchId;
    }
    return {
-    username:doc.username,self:device.id,devices:activeDevices(doc,now),activeDevice:doc.activeDevice,
+    username:doc.username,displayName:doc.displayName||doc.username,self:device.id,devices:activeDevices(doc,now),activeDevice:doc.activeDevice,
     playback:doc.playback,feedback:doc.feedback||'',transfer:doc.transfer?{target:doc.transfer.target,expires:doc.transfer.expires}:null,
     revision:doc.state.revision,
     state:Number(req.body?.revision)===doc.state.revision?null:doc.state,

@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#121212"><meta name="description" content="Ton lecteur de musique, en ligne et hors ligne.">
   <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" type="image/png" href="./spicify-black-192.png"><link rel="apple-touch-icon" href="./spicify-black-180.png">
-  <link rel="stylesheet" href="./style.css?v=51"><script src="./language.js?v=7" defer></script><script src="./track-window.js?v=1" defer></script><script src="./ios-audio.js?v=1" defer></script><script src="./audio-recovery.js?v=640.1" defer></script><script src="./app.js?v=640.1" defer></script><script src="./playlist-tools.js?v=12" defer></script><script src="./mini-player.js?v=7" defer></script><script src="./playlist-import.js?v=4" defer></script><script src="./listening-recap.js?v=5" defer></script><script src="./sound-preferences.js?v=640.1" defer></script><script src="./lyrics.js?v=13" defer></script><link rel="stylesheet" href="./premium.css?v=2"><script src="./premium.js?v=publication.1" defer></script><link rel="stylesheet" href="./audio-settings.css?v=1"><script src="./audio-settings.js?v=640.1" defer></script><link rel="stylesheet" href="./experience.css?v=3"><script src="./command-center.js?v=3" defer></script><link rel="stylesheet" href="./audio-lab.css?v=1"><script src="./audio-lab.js?v=1" defer></script><link rel="stylesheet" href="./library-manager.css?v=1"><script src="./profile-backup.js?v=3" defer></script><script src="./playlist-studio.js?v=1" defer></script><script src="./library-manager.js?v=2" defer></script><link rel="stylesheet" href="./connect.css?v=1"><script src="./connect.js?v=11" defer></script><link rel="stylesheet" href="./intelligence.css?v=1"><script src="./intelligence.js?v=1" defer></script><link rel="stylesheet" href="./ultimate.css?v=1"><link rel="stylesheet" href="./desktop.css?v=1"><script src="./desktop.js?v=2" defer></script><link rel="stylesheet" href="./player.css?v=2"><script src="./player.js?v=4" defer></script><link rel="stylesheet" href="./mobile.css?v=1"><script src="./mobile.js?v=1" defer></script><script src="./audio-diagnostics.js?v=640.1" defer></script><title>Spicify</title>
+  <link rel="stylesheet" href="./style.css?v=51"><script src="./language.js?v=7" defer></script><script src="./track-window.js?v=1" defer></script><script src="./ios-audio.js?v=1" defer></script><script src="./audio-recovery.js?v=640.1" defer></script><script src="./app.js?v=640.1" defer></script><script src="./playlist-tools.js?v=12" defer></script><script src="./mini-player.js?v=7" defer></script><script src="./playlist-import.js?v=4" defer></script><script src="./listening-recap.js?v=5" defer></script><script src="./sound-preferences.js?v=640.1" defer></script><script src="./lyrics.js?v=13" defer></script><link rel="stylesheet" href="./premium.css?v=2"><script src="./premium.js?v=publication.1" defer></script><link rel="stylesheet" href="./audio-settings.css?v=1"><script src="./audio-settings.js?v=640.1" defer></script><link rel="stylesheet" href="./experience.css?v=3"><script src="./command-center.js?v=3" defer></script><link rel="stylesheet" href="./audio-lab.css?v=1"><script src="./audio-lab.js?v=1" defer></script><link rel="stylesheet" href="./library-manager.css?v=1"><script src="./profile-backup.js?v=3" defer></script><script src="./playlist-studio.js?v=1" defer></script><script src="./library-manager.js?v=2" defer></script><link rel="stylesheet" href="./connect.css?v=650.1"><script src="./connect.js?v=650.1" defer></script><link rel="stylesheet" href="./intelligence.css?v=1"><script src="./intelligence.js?v=1" defer></script><link rel="stylesheet" href="./ultimate.css?v=1"><link rel="stylesheet" href="./desktop.css?v=1"><script src="./desktop.js?v=2" defer></script><link rel="stylesheet" href="./player.css?v=2"><script src="./player.js?v=4" defer></script><link rel="stylesheet" href="./mobile.css?v=1"><script src="./mobile.js?v=1" defer></script><script src="./audio-diagnostics.js?v=640.1" defer></script><title>Spicify</title>
 </head>
 <body>
 <header class="top">
@@ -13,7 +13,19 @@
     <a class="brand" href="./" aria-label="Spicify, accueil"><img src="./spicify-black-192.png" alt=""> <span>Spicify</span></a>
   </div>
   <div class="top-search"><span aria-hidden="true">⌕</span><input id="search" aria-controls="search-suggestions" name="spicify-catalogue-query" type="search" autocomplete="off" spellcheck="false" aria-label="Rechercher un titre ou un artiste" placeholder="Rechercher un titre ou un artiste"><div id="search-suggestions" hidden></div></div>
-<div class="top-actions"><button id="open-connect" type="button" class="settings-button">Connect</button><button id="connect-pending" type="button" class="settings-button" hidden>Accepter la lecture</button><button id="command-open" type="button" class="settings-button" aria-label="Palette de commandes">⌘ <kbd>Ctrl K</kbd></button><button id="settings" class="settings-button"><span aria-hidden="true">⚙</span> Paramètres</button></div></header>
+<div class="top-actions"><details id="account-menu" class="account-menu">
+  <summary id="account-menu-trigger" title="Profil et compte" aria-label="Profil et compte">◉</summary>
+  <div class="account-menu-items">
+    <strong id="account-menu-name">Spicify</strong>
+    <button id="account-menu-account" type="button">Mon compte</button>
+    <button id="account-menu-security" type="button" hidden>Sécurité</button>
+    <button id="account-menu-devices" type="button" hidden>Mes appareils</button>
+    <button id="account-menu-recap" type="button">Statistiques</button>
+    <button id="account-menu-settings" type="button">Paramètres</button>
+    <button id="account-menu-admin" type="button" hidden>Administration</button>
+    <button id="account-menu-logout" type="button" hidden>Déconnexion</button>
+  </div>
+</details><button id="open-connect" type="button" class="settings-button">Connect</button><button id="connect-pending" type="button" class="settings-button" hidden>Accepter la lecture</button><button id="command-open" type="button" class="settings-button" aria-label="Palette de commandes">⌘ <kbd>Ctrl K</kbd></button><button id="settings" class="settings-button"><span aria-hidden="true">⚙</span> Paramètres</button></div></header>
 <main class="workspace">
   <aside class="panel side" id="library-panel">
     <div class="side-heading"><h2>Bibliothèque</h2></div>
@@ -212,6 +224,10 @@
   <div class="install-heading"><h2>Spicify Connect</h2><form method="dialog"><button aria-label="Fermer">×</button></form></div>
   <p id="connect-status" role="status"></p>
   <form id="connect-auth">
+    <nav class="auth-nav" aria-label="Accès au compte">
+      <button id="connect-tab-login" type="button" aria-pressed="true">Connexion</button>
+      <button id="connect-tab-register" type="button" aria-pressed="false">Inscription</button>
+    </nav>
     <fieldset id="connect-register-fields" hidden disabled><legend>Créer un compte</legend>
       <label>Adresse e-mail <input id="connect-register-email" type="email" autocomplete="email" maxlength="254"></label>
       <label>Confirmer le mot de passe <input id="connect-register-confirmation" type="password" autocomplete="new-password" maxlength="160"></label>
@@ -221,9 +237,13 @@
     <label>Mot de passe <input id="connect-password" type="password" autocomplete="current-password" maxlength="160" required></label>
     <label><input id="connect-show-password" type="checkbox"> Afficher le mot de passe</label>
     <details><summary>J’ai un code d’invitation</summary><label>Code d’invitation <input id="connect-invite" maxlength="128" autocomplete="off"></label></details>
+    <label id="connect-login-factor" hidden>Code de double authentification ou de récupération
+      <input id="connect-login-code" autocomplete="one-time-code" maxlength="24" disabled>
+    </label>
+    <p id="connect-password-strength" hidden aria-live="polite"></p>
     <label>Nom de cet appareil <input id="connect-device-name" maxlength="48"></label>
     <label><input id="connect-merge" type="checkbox" checked> Fusionner les données de cet appareil avec le compte</label>
-    <div><button name="action" value="login" type="submit">Connexion</button><button name="action" value="register" type="submit" formnovalidate>Créer un compte</button></div>
+    <div><button name="action" value="login" type="submit">Connexion</button><button name="action" value="register" type="submit" formnovalidate hidden>Créer un compte</button></div>
   </form>
   <details id="connect-forgot"><summary>Mot de passe oublié</summary>
     <form id="connect-forgot-form"><label>Adresse e-mail <input name="email" type="email" autocomplete="email" required maxlength="254"></label>
@@ -236,7 +256,32 @@
       <form id="connect-account-profile"><label>Nom affiché <input name="displayName" maxlength="64" required></label>
         <button>Enregistrer le nom</button><p role="status"></p>
       </form>
-      <h3>Sessions</h3><ul id="connect-account-sessions"></ul>
+      <h3 id="connect-devices-heading" tabindex="-1">Sessions</h3><ul id="connect-account-sessions"></ul>
+      <details id="connect-totp"><summary>Double authentification</summary>
+        <p id="connect-totp-state" role="status"></p>
+        <form id="connect-totp-start" hidden>
+          <label>Mot de passe actuel <input type="password" name="password" autocomplete="current-password" maxlength="160" required></label>
+          <button>Configurer un code TOTP</button><p role="status"></p>
+        </form>
+        <form id="connect-totp-confirm" hidden>
+          <img id="connect-totp-qr" width="172" height="172" alt="QR code de configuration TOTP">
+          <p>Pour une saisie manuelle, copie cette clé dans ton application d’authentification.</p>
+          <code id="connect-totp-secret" data-selectable></code>
+          <label>Mot de passe actuel <input type="password" name="password" autocomplete="current-password" maxlength="160" required></label>
+          <label>Code à six chiffres <input name="activationCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+          <button>Activer la double authentification</button><p role="status"></p>
+        </form>
+        <form id="connect-totp-disable" hidden>
+          <label>Mot de passe actuel <input type="password" name="password" autocomplete="current-password" maxlength="160" required></label>
+          <button>Désactiver la double authentification</button><p role="status"></p>
+        </form>
+        <section id="connect-recovery" hidden>
+          <h4>Codes de récupération</h4>
+          <p>Conserve ces codes dans un endroit sûr. Chaque code ne fonctionne qu’une fois.</p>
+          <pre id="connect-recovery-codes"></pre>
+        </section>
+      </details>
+      <details><summary>Connexions récentes</summary><ol id="connect-login-audit"></ol></details>
       <details><summary>Modifier mon mot de passe</summary>
         <form id="connect-account-password">
           <label>Mot de passe actuel <input type="password" name="password" autocomplete="current-password" maxlength="160" required></label>
