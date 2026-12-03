@@ -282,23 +282,45 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    return packed(row);
   }finally{await fs.promises.rm(temp,{recursive:true,force:true}).catch(()=>{});}
  }
- async function sendObject(req,res,kind,key,mime){
+ async function sendObject(req,res,kind,key,mime,{publicAsset=false,size}={}){
   if(!cloud){
    res.type(mime);
    return sendPrivateFile(res,path.join(kind==='audio'?localFiles:localArt,key),kind==='audio'?localFiles:localArt,{'Cache-Control':'private, no-store'});
   }
-  const range=req.get('range');
-  if(range&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(range))return res.sendStatus(416);
-  const command=req.method==='HEAD'?commands.HeadObjectCommand:commands.GetObjectCommand;
-  const data=await r2.send(new command({Bucket:bucket,Key:'spicify/'+kind+'/'+key,Range:range}));
-  res.type(mime);
+  const validator='"'+crypto.createHash('sha256').update(kind+':'+key).digest('hex')+'"';
+  let range=req.get('range');
   res.set('Cache-Control','private, no-store');
   res.set('Accept-Ranges','bytes');
-  if(data.ContentLength!=null)res.set('Content-Length',String(data.ContentLength));
-  if(data.ContentRange)res.set('Content-Range',data.ContentRange);
-  res.status(data.ContentRange?206:200);
-  if(req.method==='HEAD')return res.end();
-  await pipeline(data.Body,res);
+  if(range&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(range)){
+   if(Number.isFinite(size))res.set('Content-Range','bytes */'+size);
+   return res.sendStatus(416);
+  }
+  if(publicAsset){
+   res.set('ETag',validator);
+   res.set('Cache-Control','private, no-cache');
+   if(req.fresh)return res.status(304).end();
+  }
+  if(range&&req.get('if-range')&&req.get('if-range')!==validator)range=undefined;
+  const controller=new AbortController();
+  const disconnect=()=>{if(!res.writableFinished)controller.abort();};
+  res.once('close',disconnect);
+  try{
+   const command=req.method==='HEAD'?commands.HeadObjectCommand:commands.GetObjectCommand;
+   const data=await r2.send(new command({Bucket:bucket,Key:'spicify/'+kind+'/'+key,Range:range}),{abortSignal:controller.signal});
+   res.type(mime);
+   if(data.ContentLength!=null)res.set('Content-Length',String(data.ContentLength));
+   if(data.ContentRange)res.set('Content-Range',data.ContentRange);
+   res.status(data.ContentRange?206:200);
+   if(req.method==='HEAD')return res.end();
+   await pipeline(data.Body,res,{signal:controller.signal});
+  }catch(error){
+   if(controller.signal.aborted||res.destroyed)return;
+   if(error.name==='InvalidRange'||error.$metadata?.httpStatusCode===416){
+    if(Number.isFinite(size))res.set('Content-Range','bytes */'+size);
+    return res.sendStatus(416);
+   }
+   throw error;
+  }finally{res.off('close',disconnect);}
  }
  async function media(req,res,next){
   if(!['GET','HEAD'].includes(req.method))return next();
@@ -306,13 +328,13 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   if(!row)return next();
   if(row.archived||publicMode&&row.published===false&&!authorized(req))return res.sendStatus(404);
   if(req.params.kind==='artwork'){
-   if(row.cover)return sendObject(req,res,'covers',row.cover,row.coverMime);
+   if(row.cover)return sendObject(req,res,'covers',row.cover,row.coverMime,{publicAsset:row.published!==false,size:row.coverSize});
    if(row.cover===null)return res.sendStatus(404);
   }
   if(!row.managed)return next();
   if(req.params.kind==='stream'){
    res.set('X-Spicify-Quality','original');
-   return sendObject(req,res,'audio',row.audio,row.mime);
+   return sendObject(req,res,'audio',row.audio,row.mime,{publicAsset:row.published!==false,size:row.size});
   }
   if(req.params.kind==='audio-info')return res.json({...row.technical,mime:row.mime,size:row.size,duration:row.duration,
     encoding:'original',qualities:row.technical?.lossless?['flac']:[]});

@@ -5,6 +5,7 @@ function audioDirectMode(){
 // The media element remains the source of truth for time, buffering and playback.
 const audioRecovery=(()=>{
   const journal=[];
+  const totals={interruptions:0,errors:0,recoveries:0};
   let state='idle', intent=false, started=0, loadMs=null, attempts=0, position=0, progressAt=0, suspendedAt, watching, sourceReady=false;
   const now=()=>performance.now();
   function log(event,values={}){
@@ -20,7 +21,7 @@ const audioRecovery=(()=>{
   }
   function demand(value){intent=value;resetProgress();if(!value)state='paused';}
   function failed(error,code){
-    intent=false;state='error';
+    intent=false;state='error';totals.errors++;
     log('media-error',{kind:['NotAllowedError','NotSupportedError','TimeoutError','AbortError','Error'].includes(error?.name)?error.name:'MediaError',
       code:Number.isInteger(code)?code:null});
   }
@@ -33,7 +34,7 @@ const audioRecovery=(()=>{
       log('unexpected-rate',{rate:deck.playbackRate,defaultRate:deck.defaultPlaybackRate});
       if(intent&&!document.hidden)recover('unexpected-rate');
     }
-    if(name==='waiting'&&intent&&sourceReady)state='buffering';
+    if(name==='waiting'&&intent&&sourceReady){if(state!=='buffering')totals.interruptions++;state='buffering';}
     refresh();
   }
   function refresh(){
@@ -48,7 +49,7 @@ const audioRecovery=(()=>{
     if(!intent||document.hidden||audio.ended||audio.seeking||attempts>=1||transition)return false;
     const track=tracks().find(item=>item.id===current);
     if(!track)return false;
-    attempts++;
+    attempts++;totals.recoveries++;
     const offset=Math.max(0,audio.currentTime||0);
     log('recovery',{reason,position:Math.round(offset*100)/100});
     // Reload on the same deck. A suspended graph is asked to resume before play.
@@ -89,13 +90,16 @@ const audioRecovery=(()=>{
     refresh();
     const ranges=Array.from({length:audio.buffered.length},(_,i)=>[audio.buffered.start(i),audio.buffered.end(i)]);
     const context=soundEngine?.context;
+    const loading=typeof preparedNext!=='undefined'?preparedNext?.deck:null;
+    let preloadedSeconds=0;
+    if(loading)for(let i=0;i<loading.buffered.length;i++)preloadedSeconds+=loading.buffered.end(i)-loading.buffered.start(i);
     const effects=context?.state==='running'?
       [['Égaliseur',settings.eqEnabled],['Normalisation',settings.volumeLeveling],['Paramétrique',settings.parametricEnabled],['Mono',settings.mono],['Balance',settings.balance],['Protection de crête',settings.protectPeaks]].filter(([,on])=>on).map(([name])=>name):[];
     if(transition?.started)effects.push('Crossfade');
     return {state,loadMs,position:audio.currentTime,rate:audio.playbackRate,defaultRate:audio.defaultPlaybackRate,
       preservesPitch:audio.preservesPitch??audio.webkitPreservesPitch??null,context:context?.state||'direct',contextHz:context?.sampleRate||null,
       bufferedSeconds:ranges.reduce((sum,[from,to])=>sum+to-from,0),bufferAhead:Math.max(0,(ranges.find(([a,b])=>audio.currentTime>=a&&audio.currentTime<=b)?.[1]??audio.currentTime)-audio.currentTime),
-      active:[audio,spareAudio].filter(deck=>!deck.paused&&!deck.ended).length,attempts,effects};
+      active:[audio,spareAudio].filter(deck=>!deck.paused&&!deck.ended).length,attempts,effects,preloadedSeconds,totals:{...totals},online:navigator.onLine,connection:navigator.connection?.effectiveType||null};
   }
   return {select,demand,failed,event,observe,recover,snapshot,wantsPlayback:()=>intent,export:()=>journal.slice()};
 })();

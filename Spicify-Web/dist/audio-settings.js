@@ -110,6 +110,15 @@
     if(!settings.gapless)discardPreload();
     save('settings',settings);
   };
+  const uninterruptedAlbums=checkbox('albumNoCrossfade');
+  uninterruptedAlbums.addEventListener('change',()=>{stopFade();discardPreload();fadeAttempted=-1;});
+  const albumTransition=preference('Désactiver le fondu au sein d’un album','Disable crossfade within an album',uninterruptedAlbums);
+  const normalization=select([['gentle',label('Douce','Gentle')],['standard',label('Standard','Standard')],['strong',label('Renforcée','Strong')]],settings.normalizationLevel||'standard');
+  normalization.onchange=()=>{
+    settings.normalizationLevel=normalization.value;
+    save('settings',settings);soundEngine.configure();
+  };
+  const normalizationLevel=preference('Niveau de normalisation','Normalization strength',normalization);
   const notices=document.createElement('input');
   notices.type='checkbox';notices.setAttribute('role','switch');notices.checked=read('notifications',true)!==false;
   notices.onchange=()=>save('notifications',notices.checked);
@@ -164,10 +173,10 @@
       ()=>{networkProfile.value='auto';networkProfile.onchange();for(const {button} of qualityControls){button.value='auto';button.onchange();}}),
     section('Égaliseur','Equalizer','M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-5 0v6',audioTools,()=>$('eq-reset').click()),
     section('Volume','Volume','M3 9h4l5-4v14l-5-4H3z M16 9a5 5 0 0 1 0 6',[control('settings-volume')]),
-    section('Normalisation','Normalization','M4 13h3l3-6 4 11 3-5h3',[control('volume-leveling'),element('p','settings-note',label('Utilise les métadonnées ReplayGain disponibles.','Uses available ReplayGain metadata.'))]),
-    section('Fondu enchaîné','Crossfade','M4 6l16 12M4 18 20 6',[control('crossfade'),element('p','settings-note',label('Adoucit la transition entre deux titres.','Smooths transitions between tracks.'))]),
+    section('Normalisation','Normalization','M4 13h3l3-6 4 11 3-5h3',[control('volume-leveling'),normalizationLevel,element('p','settings-note',label('Utilise les métadonnées ReplayGain disponibles.','Uses available ReplayGain metadata.'))]),
+    section('Fondu enchaîné','Crossfade','M4 6l16 12M4 18 20 6',[control('crossfade'),albumTransition,element('p','settings-note',label('Adoucit la transition entre deux titres.','Smooths transitions between tracks.'))]),
     section('Lecture','Playback','M8 4l13 8-13 8z',[control('autoplay'),control('gapless'),stereo,preference('Audio mono','Mono audio',mono),preference('Protection des crêtes','Peak protection',peaks),preference('Visualiseur plein écran','Full-screen visualizer',visualStyle)],
-      ()=>{change('settings-volume',1,'input');change('autoplay',true);change('crossfade',0,'input');change('gapless',false);change('volume-leveling',false);balance.value=0;applyBalance();for(const node of [mono,peaks]){node.checked=false;node.onchange();}visualStyle.value='off';visualStyle.onchange();}),
+      ()=>{change('settings-volume',1,'input');change('autoplay',true);change('crossfade',0,'input');change('gapless',true);change('volume-leveling',false);uninterruptedAlbums.checked=false;uninterruptedAlbums.onchange();normalization.value='standard';normalization.onchange();balance.value=0;applyBalance();for(const node of [mono,peaks]){node.checked=false;node.onchange();}visualStyle.value='off';visualStyle.onchange();}),
     section('Paroles','Lyrics','M4 6h16M4 12h16M4 18h10',[element('p','settings-note',label('Taille, alignement, vitesse et décalage sont dans Réglages du lecteur de paroles.','Size, alignment, speed and offset are in Lyrics settings.'))]),
     section('Interface','Interface','M3 5h18v14H3z M9 5v14',[control('interface-language'),$('zoom-heading').closest('section'),control('display-density'),control('reset-layout')],
       ()=>{$('zoom-reset').click();$('reset-layout').click();}),

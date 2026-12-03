@@ -1,0 +1,120 @@
+// Run with Node 22 and Edge installed. Install the existing server dependencies first.
+// Set SPICIFY_TEST_BROWSER to the path of a Chromium browser if needed.
+const fs=require('fs'),path=require('path'),{spawn}=require('child_process');
+const os=require('node:os');
+const root=path.resolve(__dirname,'..'), scratch=fs.mkdtempSync(path.join(os.tmpdir(),'spicify-audio-test-'));
+const music=path.join(scratch,'music');fs.mkdirSync(music);
+const wav=Buffer.alloc(160044);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
+for(let index=0;index<9;index++)fs.writeFileSync(path.join(music,'Piste-'+index+'.wav'),wav);
+const server=spawn(process.execPath,['src/server.js'],{cwd:path.join(root,'server'),env:{...process.env,PORT:'0',DATA_DIR:path.join(scratch,'data'),MUSIC_DIR:music,AUTO_SCAN:'false',SPICIFY_DESKTOP:'1',SPICIFY_OPEN_BROWSER:'0'},stdio:['pipe','pipe','pipe']});
+let edge;let ws;let log='';const pause=ms=>new Promise(r=>setTimeout(r,ms));
+server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
+(async()=>{for(let i=0;i<80&&!log.includes('Bibliothèque analysée');i++)await pause(100);const url=log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!url)throw Error(log);
+ const edgeDir=path.join(scratch,'edge'),portFile=path.join(edgeDir,'DevToolsActivePort');
+ edge=spawn(process.env.SPICIFY_TEST_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--autoplay-policy=no-user-gesture-required','--no-first-run','--remote-debugging-port=0','--user-data-dir='+edgeDir,'about:blank'],{stdio:'ignore',windowsHide:true});
+ for(let i=0;i<90&&!fs.existsSync(portFile);i++)await pause(100);
+ const port=fs.readFileSync(portFile,'utf8').split('\n')[0].trim();
+ const pages=await fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json());
+ const page=pages.find(item=>item.type==='page' && item.url==='about:blank');
+ if (!page) throw Error(JSON.stringify(pages.map(item=>[item.type,item.url])));
+ ws=new WebSocket(page.webSocketDebuggerUrl);
+ await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail;});
+ let id=0;const m=new Map();const errors=[];ws.onmessage=({data})=>{const p=JSON.parse(data);if(p.id){m.get(p.id)?.(p);m.delete(p.id);}if(p.method==='Runtime.exceptionThrown'){const d=p.params.exceptionDetails;errors.push(d.exception?.description||d.text);}};
+ const send=(method,params={})=>new Promise(resolve=>{m.set(++id,resolve);ws.send(JSON.stringify({id,method,params}));});
+ const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})).result;
+ await send('Runtime.enable');await send('Page.navigate',{url});
+ for(let i=0;i<70;i++){await pause(100);if((await ev("document.body?.classList.contains('authenticated')")).result?.value)break;}
+ const assert=require('node:assert/strict');
+ const run=async fn=>{const out=await ev("("+fn+")()");if(out.exceptionDetails)throw Error(out.exceptionDetails.exception?.description||out.exceptionDetails.text);return out.result.value;};
+ const flow=await run(async()=>{
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  const until=async(test,label,tries=80)=>{
+    for(let i=0;i<tries;i++){if(test())return;await wait(60);}
+    throw Error(label+' '+JSON.stringify(audioRecovery.snapshot()));
+  };
+  await until(()=>tracks().length>=9,'catalogue');
+  document.querySelector('[data-view=all]').click();
+  const wav=tracks().find(track=>track.title==='Piste-0');
+  const next=tracks().find(track=>track.title==='Piste-1');
+  await playTrack(wav);
+  const started=audio.duration===10&&!audio.paused;
+  for(let i=0;i<50;i++){
+    pausePlayback();
+    if(!audio.paused||!spareAudio.paused)throw Error('Pause '+i);
+    if(!await resumePlayback()||audio.paused)throw Error('Reprise '+i);
+  }
+  const collection=available();
+  const expected=collection[(collection.indexOf(wav)+100)%collection.length];
+  const changes=await Promise.all(Array.from({length:100},()=>step(1)));
+  const stable=current===expected.id&&changes.filter(Boolean).length===1&&!audio.paused&&spareAudio.paused&&audio.playbackRate===1;
+  queue=[next.id];renderQueue();
+  settings.crossfade=0;settings.gapless=true;
+  await playTrack(wav);seekFromSystem(7);
+  await until(()=>preparedNext?.target.track.id===next.id&&preparedNext.deck.readyState>=2,'préparation');
+  const prepared=preparedNext.deck;
+  await until(()=>current===next.id,'enchaînement');
+  const gapless=audio===prepared&&spareAudio.paused;
+  queue=[next.id];renderQueue();
+  settings.crossfade=2;
+  await playTrack(wav);seekFromSystem(6.6);
+  await until(()=>preparedNext?.target.track.id===next.id&&preparedNext.deck.readyState>=2,'préparation fondu');
+  const fadeDeck=preparedNext.deck;
+  await until(()=>transition?.started,'fondu');
+  const overlap=transition.incoming===fadeDeck&&audioRecovery.snapshot().active===2;
+  await until(()=>current===next.id,'fin fondu');
+  const single=spareAudio.paused&&audio===fadeDeck;
+  settings.crossfade=0;settings.shuffle=true;
+  await playTrack(wav);seekFromSystem(7);
+  await until(()=>preparedNext?.deck.readyState>=2,'shuffle préchargement');
+  const shuffled=preparedNext.target.track.id;
+  await until(()=>current===shuffled,'shuffle stable');
+  settings.shuffle=false;
+  settings.crossfade=2;
+  queue=[next.id];renderQueue();
+  await playTrack(wav);seekFromSystem(7);
+  await until(()=>transition?.started,'fondu à annuler');
+  await playTrack(next);
+  const cancellation=!transition&&spareAudio.paused&&current===next.id;
+  settings.crossfade=0;settings.repeat='one';applySettings();
+  await playTrack(wav);seekFromSystem(9.4);
+  await until(()=>audio.currentTime<.5,'répétition');
+  const repeated=current===wav.id&&!preparedNext;
+  const before=playbackRequest;
+  audio.playbackRate=1.5;
+  await until(()=>playbackRequest>before&&audio.playbackRate===1&&!audio.paused,'récupération vitesse');
+  const recovery=audioRecovery.snapshot().totals.recoveries>=1;
+  const diag=$('audio-lab').querySelector('.audio-diagnostics');
+  const buttons=[...diag.querySelectorAll('button')].map(btn=>btn.textContent);
+  const report=JSON.stringify(audioRecovery.snapshot());
+  pausePlayback();
+  return {started,stable,gapless,overlap,single,repeated,cancellation,recovery,
+    diagnostics:buttons.includes('Tester le lecteur')&&buttons.includes('Réinitialiser la lecture')&&!/token|secret|password/i.test(report)};
+ });
+ assert.ok(Object.values(flow).every(Boolean),JSON.stringify(flow));
+ const duration=Number(process.env.SPICIFY_TEST_SOAK_SECONDS||0);
+ if(!Number.isInteger(duration)||duration<0||duration>36000)throw Error('SPICIFY_TEST_SOAK_SECONDS doit être compris entre 0 et 36000.');
+ if(duration){
+  const before=await send('Runtime.getHeapUsage');
+  await run(async()=>{
+   settings.repeat='all';settings.shuffle=false;applySettings();
+   await playTrack(tracks()[0]);
+  });
+  const until=Date.now()+duration*1000;
+  let previous,sampled=0,stalled=0;
+  while(Date.now()<until){
+   await pause(Math.min(2000,Math.max(1,until-Date.now())));
+   const sample=await run(()=>({id:current,position:audio.currentTime,paused:audio.paused,rate:audio.playbackRate,error:audio.error?.code||null}));
+   assert.equal(sample.error,null);
+   assert.equal(sample.rate,1);
+   if(previous&&previous.id===sample.id&&Math.abs(previous.position-sample.position)<.01)stalled++;
+   else stalled=0;
+   assert.ok(stalled<4,'Lecture continue bloquée');
+   previous=sample;sampled++;
+  }
+  await run(()=>pausePlayback());
+  const after=await send('Runtime.getHeapUsage');
+  console.log({soakSeconds:duration,samples:sampled,heapBefore:before.result?.usedSize,heapAfter:after.result?.usedSize});
+ }
+ assert.deepEqual(errors,[]);
+ console.log({flow,rapidChanges:100,pauseResume:50});
+})().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});

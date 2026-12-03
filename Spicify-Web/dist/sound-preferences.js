@@ -2,6 +2,8 @@
   const hz = [31,62,125,250,500,1000,2000,4000,8000,16000];
   const presets = {
     'Normal':[0,0,0,0,0,0,0,0,0,0],
+    'Deep Bass':[6,5,2,0,-1,-1,0,0,0,0],
+    'Balanced':[2,1,0,-1,-1,0,1,1,2,1],
     'Bass Boost':[5,5,4,2,0,0,0,0,0,0],
     'Bass Reducer':[-5,-5,-4,-2,0,0,0,0,0,0],
     'Hip-Hop':[4,4,2,0,-1,-1,0,1,2,2],
@@ -84,19 +86,24 @@
   };
   function normalizeDeck(state){
     if(!state||!context)return;
-    const gain=settings.volumeLeveling ? clamp(state.replayGain,-24,0) : 0;
+    const levels={gentle:{factor:.5,target:-14},standard:{factor:1,target:-16},strong:{factor:1,target:-19}};
+    const level=levels[settings.normalizationLevel]||levels.standard;
+    const adjustment=Number.isFinite(state.lufs)?level.target-state.lufs:
+      (Number.isFinite(state.replayGain)?state.replayGain+(level.target+16):0);
+    const gain=settings.volumeLeveling?clamp(adjustment*level.factor,-24,0):0;
     ramp(state.replay.gain,10**(gain/20));
   }
   function trackChanged(deck,track){
     const state=states.get(deck);
     if(!state)return;
     state.track=track;
-    state.replayGain=0;
+    state.replayGain=null;state.lufs=null;
     normalizeDeck(state);
     if(!track || !settings.volumeLeveling)return;
     details(track).then(info=>{
       if(state.track!==track)return;
       state.replayGain=info.replayGain;
+      state.lufs=info.integratedLoudness;
       normalizeDeck(state);
     });
   }
@@ -129,7 +136,6 @@
   }
   const status=$('eq-status');
   function showState(){
-    if(audioDirectMode()){status.textContent=bilingual('Mode iOS direct : égaliseur et effets indisponibles.','Direct iOS mode: equalizer and effects unavailable.');return;}
     if(audioDirectMode()){status.textContent=bilingual('Audio direct : effets désactivés.','Direct audio: effects disabled.');return;}
     if(!soundEngine?.supported && !Context?.prototype.createMediaElementSource)status.textContent=bilingual('Traitement audio indisponible. Lecture directe.','Audio processing unavailable. Direct playback.');
     else if(context?.state==='interrupted')status.textContent=bilingual('Le système a interrompu le son. Appuie sur Lecture pour reprendre.','System audio was interrupted. Press Play to resume.');
@@ -337,7 +343,7 @@
   graph.onlostpointercapture=()=>{drag=undefined;};
   let activeCustom;
   function syncProfiles(){
-    const values=Object.entries(presets).map(([name])=>new Option(name,name));
+    const values=[new Option('Original','original'),...Object.keys(presets).map(name=>new Option(name,name))];
     for(const profile of settings.eqProfiles)values.push(new Option(profile.name,profile.id));
     values.push(new Option(t('Personnalisée'),'custom'));
     preset.replaceChildren(...values);
@@ -345,7 +351,7 @@
   function update(){
     enabled.checked=Boolean(settings.eqEnabled);
     leveling.checked=Boolean(settings.volumeLeveling);
-    preset.value=activeCustom || Object.keys(presets).find(name=>presets[name].every((n,i)=>n===settings.eqBands[i])) || 'custom';
+    preset.value=!settings.eqEnabled?'original':activeCustom||Object.keys(presets).find(name=>presets[name].every((n,i)=>n===settings.eqBands[i]))||'custom';
     controls.forEach(({slider,value},i)=>{
       slider.disabled=!settings.eqEnabled||!Context||audioDirectMode();slider.value=settings.eqBands[i];
       value.textContent=dB(settings.eqBands[i]);slider.setAttribute('aria-valuetext',value.textContent);
@@ -363,6 +369,7 @@
   };
   $('eq-preamp').oninput=()=>{settings.eqPreamp=Number($('eq-preamp').value);update();};
   preset.onchange=()=>{
+    if(preset.value==='original'){settings.eqEnabled=false;update();return;}
     const profile=selectedProfile();activeCustom=profile?.id;
     if(profile){
       settings.eqBands=hz.map((_,i)=>clamp(profile.bands[i],-6,6));
