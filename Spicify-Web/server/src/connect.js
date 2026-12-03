@@ -24,6 +24,7 @@ function preference(name,value){
 function reference(value){
  if(!idOk(value?.id)||!asText(value.title))return null;
  return {id:value.id,title:asText(value.title),artist:asText(value.artist),album:asText(value.album),
+   ...(typeof value.addedAt==='string' && value.addedAt.length<=30 && Number.isFinite(Date.parse(value.addedAt)) ? {addedAt:new Date(value.addedAt).toISOString()} : {}),
    duration:Number.isFinite(value.duration)?Math.max(0,Math.min(86400,value.duration)):0};
 }
 function trackKey(ref){
@@ -80,10 +81,12 @@ function mergeState(state,diff,now){
   const kept=new Set(current.tracks.map(trackKey));
   const rearranged=JSON.stringify(previous.tracks.map(trackKey))!==JSON.stringify(value.tracks.map(trackKey));
   const ordered=rearranged?value.tracks.filter(ref=>!baseKeys.has(trackKey(ref))||kept.has(trackKey(ref))):current.tracks;
+  const dates=new Map(current.tracks.filter(ref=>ref.addedAt).map(ref=>[trackKey(ref),ref.addedAt]));
+  const dated=ordered.map(ref=>!ref.addedAt&&dates.has(trackKey(ref))?{...ref,addedAt:dates.get(trackKey(ref))}:ref);
   const seen=new Set(ordered.map(trackKey));
   const added=current.tracks.filter(ref=>!seen.has(trackKey(ref))&&!removed.has(trackKey(ref)));
   assign(state.playlists,id,{name:value.name!==previous.name?value.name:current.name,
-   cover:value.cover!==previous.cover?value.cover:current.cover,tracks:[...ordered,...added].slice(0,500)});
+   cover:value.cover!==previous.cover?value.cover:current.cover,tracks:[...dated,...added].slice(0,500)});
  }
  for(const {id,track,remove} of [...(diff.history||[])].reverse())assign(state.history,id,remove?null:{track,at:now,sequence:++state.historyClock});
  for(const [key,value] of Object.entries(diff.preferences||{}))assign(state.preferences,key,value);

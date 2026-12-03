@@ -16,7 +16,7 @@ async function desktopAvailable(){
  const now=Date.now();
  if(desktopRelease?.expires>now)return desktopRelease.available;
  if(!desktopReleasePending){
-  const url='https://github.com/21Nezy/spotify/releases/latest/download/Spicify-Setup.exe';
+  const url='https://github.com/21Nezy/spotify-test/releases/latest/download/Spicify-Setup.exe';
   desktopReleasePending=fetch(url,{method:'HEAD',signal:AbortSignal.timeout(5000)})
    .then(response=>response.ok).catch(()=>false)
    .then(available=>{desktopRelease={available,expires:now+(available?300000:60000)};return available;})
@@ -74,6 +74,11 @@ db.transaction(() => {
   if(!db.pragma('table_info(tracks)').some(column=>column.name===name))db.exec('ALTER TABLE tracks ADD COLUMN '+name+' '+type);
  }
  if (!db.pragma('table_info(playlists)').some(column=>column.name==='cover')) db.exec('ALTER TABLE playlists ADD COLUMN cover TEXT');
+ for (const table of ['profile_favorites','playlist_tracks']) {
+  if (!db.pragma('table_info(' + table + ')').some(column=>column.name==='added_at')) {
+   db.exec('ALTER TABLE ' + table + ' ADD COLUMN added_at TEXT');
+  }
+ }
  for (const table of ['playlists','history']) {
   if (!db.pragma('table_info(' + table + ')').some(column=>column.name==='profile_id')) {
    db.exec("ALTER TABLE " + table + " ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'principal'");
@@ -81,7 +86,7 @@ db.transaction(() => {
  }
  db.exec(`
   CREATE TABLE IF NOT EXISTS profile_migrations (name TEXT PRIMARY KEY);
-  INSERT OR IGNORE INTO profile_favorites
+  INSERT OR IGNORE INTO profile_favorites(profile_id,track_id)
     SELECT 'principal',track_id FROM favorites WHERE NOT EXISTS(SELECT 1 FROM profile_migrations WHERE name='favorites');
   INSERT OR IGNORE INTO profile_migrations VALUES('favorites');
   CREATE INDEX IF NOT EXISTS history_profile ON history(profile_id,id);
@@ -414,15 +419,19 @@ function readFavorites(profile){
 app.get('/api/favorites',(req,res)=>res.json(readFavorites(req.profileId)));
 app.put('/api/favorites/:id',(req,res)=>{
  if(!db.prepare('SELECT 1 FROM tracks WHERE id=?').get(req.params.id)) return res.sendStatus(404);
- if(req.body?.liked===true) db.prepare('INSERT OR IGNORE INTO profile_favorites(profile_id,track_id) VALUES(?,?)').run(req.profileId,req.params.id);
+ if(req.body?.liked===true) db.prepare('INSERT OR IGNORE INTO profile_favorites(profile_id,track_id,added_at) VALUES(?,?,?)').run(req.profileId,req.params.id,new Date().toISOString());
  else db.prepare('DELETE FROM profile_favorites WHERE profile_id=? AND track_id=?').run(req.profileId,req.params.id);
  res.json({ok:true});
 });
 function readPlaylists(profile){
  const lists=db.prepare('SELECT id,name,created_at,cover FROM playlists WHERE profile_id=? ORDER BY created_at').all(profile);
- const items=db.prepare('SELECT t.playlist_id,t.track_id FROM playlist_tracks t JOIN playlists p ON t.playlist_id=p.id WHERE p.profile_id=? ORDER BY t.position').all(profile);
- const byId=new Map(lists.map(list=>[list.id,{...list,ids:[]}]));
- for(const item of items)byId.get(item.playlist_id).ids.push(item.track_id);
+ const items=db.prepare('SELECT t.playlist_id,t.track_id,t.added_at FROM playlist_tracks t JOIN playlists p ON t.playlist_id=p.id WHERE p.profile_id=? ORDER BY t.position').all(profile);
+ const byId=new Map(lists.map(list=>[list.id,{...list,ids:[],addedDates:{}}]));
+ for(const item of items) {
+  const list=byId.get(item.playlist_id);
+  list.ids.push(item.track_id);
+  if(item.added_at)list.addedDates[item.track_id]=item.added_at;
+ }
  return [...byId.values()];
 }
 app.get('/api/playlists',(req,res)=>res.json(readPlaylists(req.profileId)));
@@ -432,24 +441,38 @@ app.post('/api/playlists',(req,res)=>{
  if (!Array.isArray(requested) || requested.length > 500 || requested.some(id=>typeof id !== 'string')) return res.status(400).json({error:'Liste de morceaux invalide.'});
  const id=crypto.randomUUID();
  const exists=db.prepare('SELECT 1 FROM tracks WHERE id=?');
- const add=db.prepare('INSERT INTO playlist_tracks(playlist_id,track_id,position) VALUES(?,?,?)');
+ const add=db.prepare('INSERT INTO playlist_tracks(playlist_id,track_id,position,added_at) VALUES(?,?,?,?)');
+ const now=new Date().toISOString();
  const create=db.transaction(()=>{
   const ids=[...new Set(requested)].filter(trackId=>exists.get(trackId));
   if(requested.length && !ids.length) return null;
   db.prepare('INSERT INTO playlists(id,name,profile_id) VALUES(?,?,?)').run(id,name,req.profileId);
-  ids.forEach((trackId,index)=>add.run(id,trackId,index));
+  ids.forEach((trackId,index)=>add.run(id,trackId,index,now));
   return ids;
  });
  const ids=create();
  if (!ids) return res.status(400).json({error:'Aucun morceau trouvé dans la bibliothèque.'});
- res.status(201).json({id,name,ids});
+ res.status(201).json({id,name,ids,addedDates:Object.fromEntries(ids.map(trackId=>[trackId,now]))});
 });
 app.put('/api/playlists/:id',(req,res)=>{
  const p=db.prepare('SELECT id FROM playlists WHERE id=? AND profile_id=?').get(req.params.id,req.profileId); if(!p) return res.sendStatus(404);
  const name=String(req.body?.name||'').trim().slice(0,80); if(!name) return res.status(400).json({error:'Nom requis.'});
  const ids=req.body?.ids;
  if(!Array.isArray(ids)||ids.length>500||ids.some(id=>typeof id!=='string'||id.length>120))return res.status(400).json({error:'Liste de morceaux invalide.'});
- const tx=db.transaction(()=>{db.prepare('UPDATE playlists SET name=? WHERE id=?').run(name,p.id);db.prepare('DELETE FROM playlist_tracks WHERE playlist_id=?').run(p.id);const ins=db.prepare('INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,position) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM tracks WHERE id=?)');ids.forEach((id,i)=>ins.run(p.id,id,i,id));});tx();res.json({ok:true});
+ const update=db.transaction(()=>{
+  const previous=new Map(db.prepare('SELECT track_id,added_at FROM playlist_tracks WHERE playlist_id=?').all(p.id).map(row=>[row.track_id,row.added_at]));
+  const now=new Date().toISOString();
+  const addedDates=Object.create(null);
+  db.prepare('UPDATE playlists SET name=? WHERE id=?').run(name,p.id);
+  db.prepare('DELETE FROM playlist_tracks WHERE playlist_id=?').run(p.id);
+  const insert=db.prepare('INSERT OR IGNORE INTO playlist_tracks(playlist_id,track_id,position,added_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM tracks WHERE id=?)');
+  ids.forEach((id,index)=>{
+   const date=previous.has(id)?previous.get(id):now;
+   if(insert.run(p.id,id,index,date,id).changes && date)addedDates[id]=date;
+  });
+  return addedDates;
+ });
+ res.json({ok:true,addedDates:update()});
 });
 app.delete('/api/playlists/:id',(req,res)=>{db.prepare('DELETE FROM playlists WHERE id=? AND profile_id=?').run(req.params.id,req.profileId);res.json({ok:true});});
 app.put('/api/playlists/:id/cover',(req,res)=>{
@@ -467,7 +490,8 @@ function readHistory(profile){
 app.get('/api/history',(req,res)=>res.json(readHistory(req.profileId)));
 app.get('/api/profile-state',(req,res)=>{
  const profile=req.profileId;
- res.json({favorites:readFavorites(profile),playlists:readPlaylists(profile),history:readHistory(profile)});
+ const favoriteDates=Object.fromEntries(db.prepare('SELECT track_id,added_at FROM profile_favorites WHERE profile_id=? AND added_at IS NOT NULL').all(profile).map(row=>[row.track_id,row.added_at]));
+ res.json({favorites:readFavorites(profile),favoriteDates,playlists:readPlaylists(profile),history:readHistory(profile)});
 });
 app.post('/api/history/:id',(req,res)=>{if(!db.prepare('SELECT 1 FROM tracks WHERE id=?').get(req.params.id))return res.sendStatus(404);db.prepare('INSERT INTO history(track_id,profile_id) VALUES(?,?)').run(req.params.id,req.profileId);db.prepare('DELETE FROM history WHERE profile_id=? AND id NOT IN (SELECT id FROM history WHERE profile_id=? ORDER BY id DESC LIMIT 200)').run(req.profileId,req.profileId);res.json({ok:true});});
 app.delete('/api/history',(req,res)=>{db.prepare('DELETE FROM history WHERE profile_id=?').run(req.profileId);res.json({ok:true});});

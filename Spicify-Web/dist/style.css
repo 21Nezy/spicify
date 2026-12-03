@@ -302,3 +302,28 @@ footer #seek:disabled {opacity:.55; cursor:default;}
 .v5-tools .panel-switches {margin:0;}
 
 body:not(.public-catalogue) .public-storage-note {display:none;}
+
+#collection-search-tools { display:flex; align-items:center; gap:8px; padding:4px 14px 10px; }
+#collection-search-tools[hidden], #collection-search[hidden], #collection-date-heading[hidden] { display:none; }
+#collection-search-toggle { display:grid; place-items:center; background:var(--raised); border-radius:50%; width:34px; height:34px; font-size:0; flex:none; }
+#collection-search-toggle::before { content:''; width:12px; height:12px; border:2px solid currentColor; border-radius:50%; grid-area:1/1; margin:-3px 3px 0 0; }
+#collection-search-toggle::after { content:''; width:7px; height:2px; background:currentColor; border-radius:2px; transform:translate(6px,5px) rotate(45deg); grid-area:1/1; }
+#collection-search-toggle[aria-expanded=true] { color:var(--accent); }
+#collection-search { width:min(270px,100%); min-width:0; border:1px solid var(--line); background:var(--raised); color:var(--ink); border-radius:18px; padding:7px 12px; }
+#collection-search-count, .track-added { color:var(--muted); font-size:.79rem; white-space:nowrap; }
+.collection { container-type:inline-size; }
+.collection.has-collection-dates :is(.column-head,.track-row) { grid-template-columns:26px minmax(0,1.65fr) minmax(58px,1fr) minmax(92px,.85fr) 108px; }
+.collection.has-collection-dates :is(.album-column,.track-source,.track-added) { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@container (max-width:530px) {
+  .collection.has-collection-dates :is(.column-head,.track-row) { grid-template-columns:19px minmax(0,1fr) 83px; column-gap:6px; }
+  .collection.has-collection-dates :is(.column-head .album-column,#collection-date-heading) { display:none; }
+  .collection.has-collection-dates .track-row { grid-template-columns:19px minmax(0,1fr) 83px; grid-template-rows:auto auto auto; row-gap:0; }
+  .collection.has-collection-dates .track-number { grid-area:1 / 1 / 4; }
+  .collection.has-collection-dates .track-main { grid-area:1 / 2; }
+  .collection.has-collection-dates .track-source { grid-area:2 / 2; }
+  .collection.has-collection-dates .track-added { grid-area:3 / 2; }
+  .collection.has-collection-dates .track-actions { grid-area:1 / 3 / 4; }
+  .collection.has-collection-dates #tracks { --track-window-height:84px; }
+  :root[data-density=compact] .collection.has-collection-dates #tracks { --track-window-height:84px; }
+}
+.collection.has-collection-dates #tracks[data-windowed] .track-source { display:block; }

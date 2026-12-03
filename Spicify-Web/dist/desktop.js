@@ -2,7 +2,7 @@
   const bridge=window.spicifyDesktop;
   if(!bridge){
     if(!/Windows/i.test(navigator.userAgent))return;
-    const url='https://github.com/21Nezy/spotify/releases/latest/download/Spicify-Setup.exe';
+    const url='https://github.com/21Nezy/spotify-test/releases/latest/download/Spicify-Setup.exe';
     const target=$('install');
     let active=false;
     async function setup(){

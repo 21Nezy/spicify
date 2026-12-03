@@ -150,18 +150,33 @@ function renderPlaylists() {
 }
 
 let favorites = new Set();
+let favoriteDates = read('favorite-dates', {});
+const collectionDateFormat = new Intl.DateTimeFormat(uiLanguage === 'en' ? 'en-GB' : 'fr-FR', {dateStyle:'medium'});
+function collectionDates(ids, previous = {}, priorIds = []) {
+  const prior = new Set(priorIds);
+  const addedAt = new Date().toISOString();
+  return Object.fromEntries(ids.filter(id => previous[id] || !prior.has(id)).map(id => [id, previous[id] || addedAt]));
+}
+function makeLocalPlaylist(name, ids) {
+  return {id:'playlist-' + crypto.randomUUID(), name, ids, addedDates:collectionDates(ids)};
+}
 try { favorites = new Set(JSON.parse(localStorage.getItem(storagePrefix+'favorites') || '[]')); } catch {}
 function toggleFavorite(track) {
   if (!track) return;
   const liked = favorites.has(track.id);
   if (liked) {
     favorites.delete(track.id);
+    delete favoriteDates[track.id];
     favoriteOrder = favoriteOrder.filter(id => id !== track.id);
     save('favorites-order',favoriteOrder);
   }
-  else favorites.add(track.id);
+  else {
+    favorites.add(track.id);
+    favoriteDates[track.id] = new Date().toISOString();
+  }
+  save('favorite-dates',favoriteDates);
   try { localStorage.setItem(storagePrefix+'favorites', JSON.stringify([...favorites])); } catch {}
-  if (!track.local && window.privateApiReady && !window.spicifyConnectActive) api('/api/favorites/'+encodeURIComponent(track.id),{method:'PUT',body:JSON.stringify({liked:!liked})}).catch(e=>notice(e.message));
+  if (!track.local && window.privateApiReady && !window.spicifyConnectActive) Promise.all((liked?[track.id,...(track.duplicateIds||[])]:[track.id]).map(id=>api('/api/favorites/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify({liked:!liked})}))).catch(e=>notice(e.message));
   render();
   notice(liked ? t('Retiré des favoris') : t('Ajouté aux favoris'));
 }
@@ -409,6 +424,30 @@ function resumeDetail(track) {
 
 const trackWindow = createTrackWindow($('tracks'),document.querySelector('.collection'));
 let visibleCollection;
+const collectionSearch = $('collection-search');
+const collectionSearchToggle = $('collection-search-toggle');
+function setCollectionSearch(open) {
+  collectionSearch.hidden = !open;
+  collectionSearchToggle.setAttribute('aria-expanded',String(open));
+  const label = t(open ? 'Fermer la recherche dans cette collection' : 'Rechercher dans cette collection');
+  collectionSearchToggle.setAttribute('aria-label',label);
+  collectionSearchToggle.title = label;
+  if (!open) collectionSearch.value = '';
+}
+collectionSearchToggle.onclick = () => {
+  setCollectionSearch(collectionSearch.hidden);
+  if (!collectionSearch.hidden) collectionSearch.focus();
+  render();
+};
+collectionSearch.oninput = render;
+collectionSearch.onkeydown = event => {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  setCollectionSearch(false);
+  collectionSearchToggle.focus();
+  render();
+};
+setCollectionSearch(false);
 function render() {
   if (view !== 'mix') selectedMix = null;
   const searching = Boolean($('search').value.trim());
@@ -420,17 +459,24 @@ function render() {
   $('playlist-pin').textContent = pinned ? t('Désépingler de l’accueil') : t('Épingler à l’accueil');
   $('playlist-pin').setAttribute('aria-pressed',String(pinned));
   const manualCollection = list?.id || (!searching && view === 'favorites' ? 'favorites' : null);
-  if (displayedPlaylistId !== manualCollection) playlistSort = 'default';
+  if (displayedPlaylistId !== manualCollection) {
+    playlistSort = 'default';
+    setCollectionSearch(false);
+  }
+  $('collection-search-tools').hidden = !manualCollection;
+  $('collection-date-heading').hidden = !manualCollection;
+  document.querySelector('.collection').classList.toggle('has-collection-dates',Boolean(manualCollection));
+  const terms = normalize(collectionSearch.value.trim()).split(/\s+/).filter(Boolean);
   displayedPlaylistId = manualCollection;
   const sort = manualCollection ? playlistSort : settings.sort;
   $('sort').value = sort;
   const order = list?.ids || (view === 'favorites' ? favoriteIds() : []);
-  const canReorder = Boolean(manualCollection && sort === 'default' && rows.length > 1);
+  const canReorder = Boolean(manualCollection && !terms.length && sort === 'default' && rows.length > 1);
   const persistOrder = list
     ? ids => savePlaylist(list,list.name,ids)
     : ids => { favoriteOrder = ids; save('favorites-order',ids); render(); };
   window.dispatchEvent(new CustomEvent('spicify:playlist-render', {detail:list}));
-  $('playlist-reorder-hint').hidden = !manualCollection || rows.length < 2;
+  $('playlist-reorder-hint').hidden = !manualCollection || Boolean(terms.length) || rows.length < 2;
   $('playlist-reorder-hint').textContent = canReorder
     ? (uiLanguage==='en'?'Drag ⠿ or use Alt + ↑ / ↓ on the handle.':'Fais glisser ⠿ ou utilise Alt + ↑ / ↓ sur la poignée.')
     : t('Choisis « Ordre de la collection » pour déplacer les titres.');
@@ -446,6 +492,18 @@ function render() {
   renderHome();
   $('collection-title').textContent = searching ? t('Résultats de recherche') : groupView ? (groupSelection?.name || t(view === 'albums' ? 'Albums' : 'Artistes')) : selectedMix?.title || views[view] || list?.name || t('Historique');
   $('count').textContent = rows.length + (uiLanguage === 'en' ? (rows.length === 1 ? ' song' : ' songs') : (rows.length === 1 ? ' titre' : ' titres'));
+  if(manualCollection){
+    const durations=rows.map(track=>track.duration).filter(value=>Number.isFinite(value)&&value>0);
+    const seconds=Math.round(durations.reduce((sum,value)=>sum+value,0));
+    const hours=Math.floor(seconds/3600), minutes=Math.floor(seconds/60)%60;
+    const text=[hours?hours+' h':'',minutes?minutes+' min':'',seconds%60||!hours&&!minutes?seconds%60+' s':''].filter(Boolean).join(' ');
+    $('count').textContent+=' · '+(!durations.length&&rows.length?'—':(durations.length<rows.length?'≥ ':'')+text);
+  }
+  const filteredRows = terms.length ? rows.filter(track => {
+    const text = normalize([track.title,track.artist,track.album].filter(Boolean).join(' '));
+    return terms.every(term => text.includes(term));
+  }) : rows;
+  $('collection-search-count').textContent = terms.length ? filteredRows.length + ' / ' + rows.length : '';
   $('play-mix').hidden = searching || !selectedMix;
   $('save-mix').hidden = searching || !selectedMix?.ids.length;
   $('play-mix').disabled = !rows.length;
@@ -456,13 +514,13 @@ function render() {
     button.setAttribute('aria-pressed', String(button.dataset.view === view));
   }
   window.dispatchEvent(new CustomEvent('spicify:premium-render',{detail:{searching,groupView,groupList}}));
-  const collection = searching ? 'query:'+$('search').value.trim() : selectedMix || view+':'+(groupSelection?.name||'');
+  const collection = searching ? 'query:'+$('search').value.trim() : selectedMix || view+':'+(groupSelection?.name||'')+':'+terms.join(' ');
   const resetScroll = visibleCollection!==collection;
   visibleCollection=collection;
   const showRows = !(groupList || view==='home'&&!searching);
-  trackWindow.update(showRows ? rows.length : 0,index=>makeTrackRow(rows[index],index,list,canReorder,order,persistOrder),resetScroll);
-  if (!rows.length && !groupList) {
-    const message = $('search').value.trim() ? t('Aucun résultat.') : {
+  trackWindow.update(showRows ? filteredRows.length : 0,index=>makeTrackRow(filteredRows[index],index,list,manualCollection,canReorder,order,persistOrder),resetScroll);
+  if (!filteredRows.length && !groupList) {
+    const message = searching || terms.length ? t('Aucun résultat.') : {
       home: t('Aucun morceau dans le catalogue.'),
       all: t('Aucun morceau dans le catalogue.'),
       favorites: t('Touche le cœur à côté d’un titre pour le retrouver ici.'),
@@ -473,7 +531,7 @@ function render() {
   }
 }
 
-function makeTrackRow(track,index,list,canReorder,order,persistOrder) {
+function makeTrackRow(track,index,list,manualCollection,canReorder,order,persistOrder) {
     const row = element('li', 'track-row', '');
     const number = element('span', 'track-number', String(index + 1));
     const play = element('button', 'track-main', '');
@@ -513,7 +571,18 @@ function makeTrackRow(track,index,list,canReorder,order,persistOrder) {
       remove.onclick = () => removeTrack(track);
       actions.append(remove);
     }
-    row.append(number, play, element('span', 'track-source', [track.album, track.duration ? formatTime(track.duration) : ''].filter(Boolean).join(' · ') || '—'), actions);
+    const album = element('span', 'track-source', track.album || '—');
+    if (track.album) album.title = track.album;
+    row.append(number, play, album);
+    if (manualCollection) {
+      const stamp = list ? list.addedDates?.[track.id] : favoriteDates[track.id];
+      const known = Number.isFinite(Date.parse(stamp));
+      const date = element(known ? 'time' : 'span', 'track-added', known ? collectionDateFormat.format(new Date(stamp)) : '—');
+      if (known) date.dateTime = stamp;
+      date.title = known ? date.textContent : t('Date inconnue');
+      row.append(date);
+    }
+    row.append(actions);
     if (canReorder) {
       window.dispatchEvent(new CustomEvent('spicify:playlist-row', {detail:{row,list,track,order,persistOrder}}));
     }
@@ -1132,17 +1201,60 @@ const api = async (url, options={}) => {
   if (!response.ok) { let detail='Erreur serveur'; try { detail=(await response.json()).error || detail; } catch {} throw new Error(detail); }
   return response.status === 204 ? null : response.json();
 };
+function resolveCatalogueCopies(items){
+  const verifiedCopies = {
+    '8fd2750393f5fdea66c6d4f4':'e4df31edeaf31af778960271',
+    'ec2bb1791d38a36618ee8da2':'58d4c94faa0c43dc239df18f',
+    '8bc629fcfc3a0c0d5481a52a':'1e9fb9188b87ec4f64c8e471',
+    '20617504729f2cae9ddd7033':'3f332a42816f2e92ef646eee',
+  };
+  const hidden=new Set();
+  for(const item of items){
+    const alias=verifiedCopies[item.id];
+    if(!alias)continue;
+    item.duplicateIds=[...new Set([...(item.duplicateIds||[]),alias])];
+    hidden.add(alias);
+  }
+  if(hidden.size&&items===catalogue){catalogue=items.filter(track=>!hidden.has(track.id));items=catalogue;}
+  const aliases=new Map(items.flatMap(track=>(track.duplicateIds||[]).map(id=>[id,track.id])));
+  if(!aliases.size)return;
+  const canonical=id=>aliases.get(id)||id;
+  const unique=ids=>[...new Set(ids.map(canonical))];
+  favorites=new Set(unique([...favorites]));favoriteOrder=unique(favoriteOrder);history=unique(history);
+  const remapDates = dates => {
+    const merged = {...dates};
+    for (const [id,original] of aliases) {
+      if (merged[id] && (!merged[original] || merged[id] < merged[original])) merged[original] = merged[id];
+      delete merged[id];
+    }
+    return merged;
+  };
+  favoriteDates = remapDates(favoriteDates);
+  for (const playlist of playlists) {
+    playlist.ids = unique(playlist.ids);
+    if (playlist.addedDates) playlist.addedDates = remapDates(playlist.addedDates);
+  }
+  if(lastPosition&&aliases.has(lastPosition.id))lastPosition={...lastPosition,id:canonical(lastPosition.id)};
+}
 async function loadPrivateLibrary() {
   const [serverTracks, state] = await Promise.all([api('/api/tracks'),api('/api/profile-state')]);
   catalogue = serverTracks;
   window.spicifyCatalogueReady=true;
-  if(window.spicifyConnectActive){renderPlaylists();render();return;}
+  if(window.spicifyConnectActive){resolveCatalogueCopies(catalogue);renderPlaylists();render();return;}
   const {favorites:serverFavorites,playlists:serverPlaylists,history:serverHistory}=state;
   listeningCounts = new Map();
   for (const {track_id} of serverHistory) listeningCounts.set(track_id,(listeningCounts.get(track_id) || 0) + 1);
   favorites = new Set([...serverFavorites, ...[...favorites].filter(id=>id.startsWith('local-') || id.startsWith('offline-'))]);
-  playlists = [...serverPlaylists, ...playlists.filter(item=>item.id.startsWith('playlist-'))];
+  favoriteDates = Object.fromEntries([...favorites].map(id => [id,state.favoriteDates?.[id] || favoriteDates[id]]).filter(([,date]) => date));
+  save('favorite-dates',favoriteDates);
+  const previousLists = new Map(playlists.map(item => [item.id,item]));
+  playlists = [...serverPlaylists.map(list => {
+    const previousDates = previousLists.get(list.id)?.addedDates;
+    list.addedDates = Object.fromEntries(list.ids.map(id => [id,list.addedDates?.[id] || previousDates?.[id]]).filter(([,date]) => date));
+    return list;
+  }), ...playlists.filter(item=>item.id.startsWith('playlist-'))];
   history = [...new Set([...serverHistory.map(item=>item.track_id), ...history.filter(id=>id.startsWith('local-') || id.startsWith('offline-'))])];
+  resolveCatalogueCopies(catalogue);
   save('playlists',playlists); save('history',history); save('favorites',[...favorites]);
   renderPlaylists(); render();
 }
@@ -1163,6 +1275,7 @@ function refreshAfterScan(wasScanning) {
       const health=await api('/api/health');
       if(health.scanning&&++attempts<30){setTimeout(check,2000);return;}
       catalogue=await api('/api/tracks');
+      resolveCatalogueCopies(catalogue);
       render();
     }catch(error){notice(error.message);}
     heading.hidden=true;
@@ -1180,6 +1293,7 @@ async function checkPrivateSession() {
     const health = await api('/api/health');
     if (health.publicCatalogue || window.spicifyDesktop) {
       catalogue = await api('/api/tracks');
+      resolveCatalogueCopies(catalogue);
       window.spicifyCatalogueReady=true;
       if(window.spicifyDesktop)save('desktop-catalogue',catalogue);
       $('app-version').textContent = 'Spicify V6.21 · '+(uiLanguage==='en'?'Public library':'Catalogue public');
@@ -1276,12 +1390,14 @@ function choosePlaylist(track) {
   dialog.showModal();
 }
 async function savePlaylist(list, name, ids) {
+  let addedDates = collectionDates(ids,list.addedDates,list.ids);
   if (!list.id.startsWith('playlist-')) {
     if (!window.privateApiReady) throw new Error('Démarre le serveur local pour modifier cette playlist.');
     if (ids.length > 500) throw new Error('Une playlist peut contenir jusqu’à 500 titres.');
-    await api('/api/playlists/' + encodeURIComponent(list.id), {method:'PUT',body:JSON.stringify({name,ids})});
+    const updated = await api('/api/playlists/' + encodeURIComponent(list.id), {method:'PUT',body:JSON.stringify({name,ids})});
+    if (updated.addedDates) addedDates = {...addedDates,...updated.addedDates};
   }
-  Object.assign(list,{name,ids});
+  Object.assign(list,{name,ids,addedDates});
   save('playlists',playlists);
   renderPlaylists();
   render();

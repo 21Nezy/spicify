@@ -146,6 +146,34 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
     row.cover===null?null:base?.artwork?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork':null,
    bpm:row.bpm??base?.bpm,musicalKey:row.musicalKey??base?.musical_key,managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived) };
  }
+ const duplicateHashes=new Map();
+ async function hideNumberedCopies(rows){
+  const originals=new Map(rows.filter(track=>!track.managed).map(track=>[track.filename,track]));
+  const hidden=new Set();
+  async function digest(track){
+   const file=db.prepare('SELECT file_path FROM tracks WHERE id=?').get(track.id).file_path;
+   const stat=await fs.promises.stat(file);
+   const cached=duplicateHashes.get(file);
+   if(cached?.mtime===stat.mtimeMs&&cached.size===stat.size)return cached.hash;
+   const hash=crypto.createHash('sha256');
+   for await(const chunk of fs.createReadStream(file))hash.update(chunk);
+   const value=hash.digest('hex');
+   if(duplicateHashes.size>=256)duplicateHashes.delete(duplicateHashes.keys().next().value);
+   duplicateHashes.set(file,{mtime:stat.mtimeMs,size:stat.size,hash:value});
+   return value;
+  }
+  for(const copy of rows){
+   const name=copy.filename?.replace(/ \(\d+\)(?=\.[^.]+$)/,'');
+   const original=originals.get(name);
+   if(copy.managed||!original||original.id===copy.id||original.size!==copy.size)continue;
+   try{
+    if(await digest(original)!==await digest(copy))continue;
+    (original.duplicateIds??=[]).push(copy.id);
+    hidden.add(copy.id);
+   }catch(error){if(!['ENOENT','EACCES','EPERM'].includes(error.code))throw error;}
+  }
+  return rows.filter(track=>!hidden.has(track.id));
+ }
  async function list(admin=false){
   const overrides=new Map((await records()).map(row=>[row.id,row]));
   const output=[];
@@ -168,7 +196,8 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   for(const row of overrides.values()){
    if(row.managed&&(admin||!row.archived&&(!publicMode||row.published!==false)))output.push(packed(row));
   }
-  return output.sort((a,b)=>a.artist.localeCompare(b.artist)||a.album.localeCompare(b.album)||a.title.localeCompare(b.title));
+  const visible=admin?output:await hideNumberedCopies(output);
+  return visible.sort((a,b)=>a.artist.localeCompare(b.artist)||a.album.localeCompare(b.album)||a.title.localeCompare(b.title));
  }
  async function duplicate(baseRows,size,digest){
   if(baseRows.some(row=>row.digest===digest))return true;

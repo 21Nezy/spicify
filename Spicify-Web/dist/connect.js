@@ -37,10 +37,11 @@
   function capture(){
     const library=tracks(),byId=new Map(library.map(track=>[track.id,track]));
     const ref=id=>trackRef(byId.get(id));
+    const dated=(track,date)=>date?{...track,addedAt:date}:track;
     return {
-      favorites:Object.fromEntries([...favorites].map(ref).filter(Boolean).map(track=>[get(track),track])),
+      favorites:Object.fromEntries([...favorites].map(ref).filter(Boolean).map(track=>[get(track),dated(track,favoriteDates[track.id])])),
       playlists:Object.fromEntries(playlists.slice(0,300).map(list=>{
-        const local=list.ids.map(ref).filter(Boolean);
+        const local=list.ids.map(ref).filter(Boolean).map(track=>dated(track,list.addedDates?.[track.id]));
         const remote=(list.connectMissing||[]).filter(item=>!local.some(track=>get(track)===get(item)));
         return [list.connectId||list.id,{name:list.name,tracks:[...local,...remote].slice(0,500),cover:list.cover||null}];
       })),
@@ -91,15 +92,22 @@
   }
   function project(model){
     const library=tracks();
-    favorites=new Set(Object.values(model.favorites).map(ref=>findTrack(ref,library)?.id).filter(Boolean));
+    const matchedFavorites=Object.values(model.favorites).map(ref=>[findTrack(ref,library)?.id,ref.addedAt]).filter(([id])=>id);
+    favorites=new Set(matchedFavorites.map(([id])=>id));
+    favoriteDates=Object.fromEntries(matchedFavorites.map(([id,date])=>[id,date||favoriteDates[id]]).filter(([,date])=>date));
     const previous=activePlaylist();
     playlists=Object.entries(model.playlists).map(([id,list])=>{
-      const ids=[],missing=[];
+      const ids=[],missing=[],addedDates=Object.create(null);
+      const existing=playlists.find(entry=>(entry.connectId||entry.id)===id);
       for(const ref of list.tracks){
         const track=findTrack(ref,library);
-        if(track)ids.push(track.id);else missing.push(ref);
+        if(track){
+          ids.push(track.id);
+          const date=ref.addedAt||existing?.addedDates?.[track.id];
+          if(date)addedDates[track.id]=date;
+        }else missing.push(ref);
       }
-      return {id:'playlist-connect-'+id,connectId:id,name:list.name,ids:[...new Set(ids)],cover:list.cover,connectMissing:missing};
+      return {id:'playlist-connect-'+id,connectId:id,name:list.name,ids:[...new Set(ids)],cover:list.cover,addedDates,connectMissing:missing};
     });
     if(previous){
       const selection=playlists.find(list=>list.connectId===(previous.connectId||previous.id));
@@ -109,7 +117,7 @@
     for(const key of sharedKeys)if(own(model.preferences,key))settings[key]=model.preferences[key];
   }
   function persistModel(){
-    save('favorites',[...favorites]);save('playlists',playlists);save('history',history);
+    save('favorites',[...favorites]);save('favorite-dates',favoriteDates);save('playlists',playlists);save('history',history);
     applySettings();$('theme').value=settings.theme;$('motion').checked=settings.motion;
     renderPlaylists();render();
   }
