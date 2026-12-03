@@ -2,9 +2,6 @@
 .desktop-caption {position:fixed;inset:0 0 auto;height:36px;display:flex;align-items:center;padding:0 14px;background:#14111b;color:#f6efff;font-size:.8rem;app-region:drag;z-index:1010;user-select:none;}
 .electron-desktop .login-gate {top:36px;}
 .electron-mini {display:none;}
-.desktop-caption {gap:7px; padding-right:145px;}
-.desktop-caption img {width:17px;height:17px;border-radius:4px;}
-.desktop-caption .desktop-version {color:#bdb5c8;}
 .electron-mini-mode .desktop-caption {height:30px;}
 .electron-mini-mode > :is(header,main,footer) {display:none!important;}
 .electron-mini-mode .electron-mini {position:fixed;inset:30px 0 0;display:grid;grid-template-columns:68px minmax(0,1fr);align-items:center;gap:12px;padding:8px 13px;background:var(--panel);}

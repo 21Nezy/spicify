@@ -24,10 +24,7 @@
   document.body.classList.add('electron-desktop','public-catalogue');
   for(const id of ['install','settings-install'])$(id).hidden=true;
   const bar=element('div','desktop-caption','');
-  const badge=new Image();badge.src='./spicify-black-192.png';badge.alt='';badge.draggable=false;
-  const version=element('small','desktop-version','');
-  bar.append(badge,element('strong','','Spicify'),version);
-  bridge.state().then(state=>{version.textContent=state.version?'v'+state.version:'';}).catch(()=>{});
+  bar.append(element('strong','','Spicify'));
   document.body.prepend(bar);
   const panel=element('dialog','desktop-settings','');
   panel.id='desktop-settings';
@@ -141,16 +138,7 @@
     const image=item?.artwork||'./spicify-black-192.png';
     const url=new URL(image,location.href).href;
     if(art.src!==url)art.src=url;
-    track.textContent=item?.title||'Choisis un morceau';
-    if(artist.dataset.track!==(item?.id||'')){
-      artist.dataset.track=item?.id||'';
-      artist.textContent=item?.artist||'';
-      window.spicifyNavigation?.links(artist,item,'artists');
-      for(const link of artist.querySelectorAll('button')){
-        const navigate=link.onclick;
-        link.onclick=()=>{bridge.action('mini',false);navigate();};
-      }
-    }
+    track.textContent=item?.title||'Choisis un morceau';artist.textContent=item?.artist||'';
     miniButton.textContent=audio.paused?'▶':'Ⅱ';miniButton.setAttribute('aria-label',audio.paused?'Lecture':'Pause');
     seek.max=Number.isFinite(audio.duration)?audio.duration:1;seek.value=audio.currentTime;
     seek.disabled=!current||!Number.isFinite(audio.duration);volume.value=settings.volume;

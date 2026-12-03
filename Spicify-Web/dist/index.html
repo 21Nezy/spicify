@@ -4,15 +4,11 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#121212"><meta name="description" content="Ton lecteur de musique, en ligne et hors ligne.">
   <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" type="image/png" href="./spicify-black-192.png"><link rel="apple-touch-icon" href="./spicify-black-180.png">
-  <link rel="stylesheet" href="./style.css?v=51"><script src="./language.js?v=7" defer></script><script src="./track-window.js?v=1" defer></script><script src="./ios-audio.js?v=1" defer></script><script src="./audio-recovery.js?v=1" defer></script><script src="./app.js?v=631.1" defer></script><script src="./playlist-tools.js?v=12" defer></script><script src="./mini-player.js?v=7" defer></script><script src="./playlist-import.js?v=4" defer></script><script src="./listening-recap.js?v=5" defer></script><script src="./sound-preferences.js?v=11" defer></script><script src="./lyrics.js?v=13" defer></script><link rel="stylesheet" href="./premium.css?v=2"><script src="./navigation.js?v=1" defer></script><link rel="stylesheet" href="./navigation.css?v=1"><script src="./premium.js?v=3" defer></script><link rel="stylesheet" href="./audio-settings.css?v=1"><script src="./audio-settings.js?v=6" defer></script><link rel="stylesheet" href="./experience.css?v=3"><script src="./command-center.js?v=3" defer></script><link rel="stylesheet" href="./audio-lab.css?v=1"><script src="./audio-lab.js?v=1" defer></script><link rel="stylesheet" href="./library-manager.css?v=1"><script src="./profile-backup.js?v=3" defer></script><script src="./playlist-studio.js?v=1" defer></script><script src="./library-manager.js?v=1" defer></script><link rel="stylesheet" href="./connect.css?v=1"><script src="./connect.js?v=11" defer></script><link rel="stylesheet" href="./intelligence.css?v=1"><script src="./intelligence.js?v=1" defer></script><link rel="stylesheet" href="./ultimate.css?v=1"><link rel="stylesheet" href="./desktop.css?v=2"><script src="./desktop.js?v=3" defer></script><link rel="stylesheet" href="./player.css?v=2"><script src="./player.js?v=4" defer></script><link rel="stylesheet" href="./mobile.css?v=1"><script src="./mobile.js?v=1" defer></script><script src="./audio-diagnostics.js?v=1" defer></script><title>Spicify</title>
+  <link rel="stylesheet" href="./style.css?v=51"><script src="./language.js?v=7" defer></script><script src="./track-window.js?v=1" defer></script><script src="./ios-audio.js?v=1" defer></script><script src="./audio-recovery.js?v=1" defer></script><script src="./app.js?v=621.2" defer></script><script src="./playlist-tools.js?v=12" defer></script><script src="./mini-player.js?v=7" defer></script><script src="./playlist-import.js?v=4" defer></script><script src="./listening-recap.js?v=5" defer></script><script src="./sound-preferences.js?v=11" defer></script><script src="./lyrics.js?v=13" defer></script><link rel="stylesheet" href="./premium.css?v=2"><script src="./premium.js?v=2" defer></script><link rel="stylesheet" href="./audio-settings.css?v=1"><script src="./audio-settings.js?v=6" defer></script><link rel="stylesheet" href="./experience.css?v=3"><script src="./command-center.js?v=3" defer></script><link rel="stylesheet" href="./audio-lab.css?v=1"><script src="./audio-lab.js?v=1" defer></script><link rel="stylesheet" href="./library-manager.css?v=1"><script src="./profile-backup.js?v=3" defer></script><script src="./playlist-studio.js?v=1" defer></script><script src="./library-manager.js?v=1" defer></script><link rel="stylesheet" href="./connect.css?v=1"><script src="./connect.js?v=11" defer></script><link rel="stylesheet" href="./intelligence.css?v=1"><script src="./intelligence.js?v=1" defer></script><link rel="stylesheet" href="./ultimate.css?v=1"><link rel="stylesheet" href="./desktop.css?v=1"><script src="./desktop.js?v=2" defer></script><link rel="stylesheet" href="./player.css?v=2"><script src="./player.js?v=4" defer></script><link rel="stylesheet" href="./mobile.css?v=1"><script src="./mobile.js?v=1" defer></script><script src="./audio-diagnostics.js?v=1" defer></script><title>Spicify</title>
 </head>
 <body>
 <header class="top">
   <div class="top-start">
-    <nav class="navigation-arrows" aria-label="Historique de navigation">
-      <button id="nav-back" type="button" aria-label="Page précédente" title="Page précédente" disabled>‹</button>
-      <button id="nav-forward" type="button" aria-label="Page suivante" title="Page suivante" disabled>›</button>
-    </nav>
     <button id="install" class="install" aria-controls="guide" aria-expanded="false"><span aria-hidden="true">↓</span> Installer l’appli</button>
     <a class="brand" href="./" aria-label="Spicify, accueil"><img src="./spicify-black-192.png" alt=""> <span>Spicify</span></a>
   </div>
@@ -45,7 +41,6 @@
       <button id="playlist-pin" type="button" aria-pressed="false">Épingler à l’accueil</button>
     </div>
     <p id="playlist-reorder-hint" hidden></p>
-    <div id="group-details" hidden></div>
     <div id="group-grid" hidden></div><section id="highlights" class="highlights" aria-labelledby="highlights-title">
       <div id="resume-card" hidden></div>
       <section id="home-pinned" class="home-playlists" hidden><h2>Playlists épinglées</h2><div class="home-playlist-cards"></div></section>
@@ -128,7 +123,7 @@
     <div class="stage-player">
     <img id="stage-cover" src="./spicify-black-512.png" alt="">
     <h2 id="stage-title">Choisis un morceau</h2>
-    <p id="stage-artist"></p><p id="stage-album" hidden></p>
+    <p id="stage-artist"></p>
     <p id="visualizer-note" hidden>En attente du signal audio.</p><canvas id="audio-visualizer" width="640" height="164" aria-label="Visualiseur audio" hidden></canvas>
     <div class="transport">
       <button id="stage-prev" type="button" aria-label="Morceau précédent"><span class="transport-skip" aria-hidden="true"></span></button>
