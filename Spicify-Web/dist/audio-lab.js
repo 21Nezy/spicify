@@ -132,20 +132,38 @@
   view.add(new Option(local('Forme d’onde','Waveform'),'wave'));
   view.add(new Option(local('Spectre circulaire','Circular spectrum'),'circle'));
   view.add(new Option(local('Onde minimale','Minimal waveform'),'minimal'));
-  const visual = read('studio-visualizer', {});
-  if ([...view.options].some(option=>option.value===visual?.mode)) view.value=visual.mode;
+  for(const [id,fr,en] of [
+    ['pulse','Pulsations','Pulse'],['particles','Particules','Particles'],['aurora','Aurore','Aurora'],
+    ['tunnel','Tunnel','Tunnel'],['vinyl','Vinyle','Vinyl'],['ambient','Ambiance','Ambient'],
+    ['neon','Néon','Neon'],['galaxy','Galaxie','Galaxy']
+  ])view.add(new Option(local(fr,en),id));
   const tint = element('input','','');
   tint.type='color';
-  tint.value=/^#[0-9a-f]{6}$/i.test(visual?.tint||'')?visual.tint:'#a78bfa';
   const customTint=element('input','','');
-  customTint.type='checkbox';customTint.checked=visual?.customTint===true;
+  customTint.type='checkbox';
   const sensitivity=element('input','','');
   sensitivity.type='range';sensitivity.min=50;sensitivity.max=150;sensitivity.step=5;
-  sensitivity.value=Number.isFinite(visual?.sensitivity)?visual.sensitivity:100;
   const speed=element('select','','');
   speed.add(new Option(local('Économie · 15 i/s','Power saving · 15 FPS'),'15'));
   speed.add(new Option('30 FPS','30'));
-  speed.value=visual?.fps===30?'30':'15';
+  speed.add(new Option(local('Fluidité élevée · 60 i/s','High smoothness · 60 FPS'),'60'));
+  const visualSchema=window.spicifyStudioPreferences;
+  const effectRanges=visualSchema.visualizerEffects;
+  let effects=Object.fromEntries(Object.entries(effectRanges).map(([key,[,,initial]])=>[key,initial]));
+  const effectFields=element('div','studio-fields','');
+  const effectInputs={};
+  function loadVisual(value=read('studio-visualizer',null)){
+    const visual=visualSchema.validate('studio-visualizer',value);
+    view.value=visual?.mode||'spectrum';
+    tint.value=visual?.tint||'#a78bfa';
+    customTint.checked=visual?.customTint===true;
+    tint.disabled=!customTint.checked;
+    sensitivity.value=visual?.sensitivity??100;
+    speed.value=String(visual?.fps??15);
+    effects=Object.fromEntries(Object.entries(effectRanges).map(([key,[,,initial]])=>[key,visual?.effects?.[key]??initial]));
+    for(const [key,input] of Object.entries(effectInputs))input.value=effects[key];
+  }
+  loadVisual();
   function visualField(caption, control) {
     const field=element('label','studio-field',caption);
     field.append(control);
@@ -158,26 +176,141 @@
     visualField(local('Fluidité','Frame rate'),speed));
   function saveVisual(){
     tint.disabled=!customTint.checked;
-    save('studio-visualizer',{mode:view.value,tint:tint.value,customTint:customTint.checked,
-      sensitivity:Number(sensitivity.value),fps:Number(speed.value)});
+    save('studio-visualizer',visualSettings());
   }
-  tint.disabled=!customTint.checked;
+  const visualSettings=()=>({mode:view.value,tint:tint.value,customTint:customTint.checked,
+    sensitivity:Number(sensitivity.value),fps:Number(speed.value),effects:{...effects}});
+  for(const [key,fr,en] of [
+    ['smoothing','Lissage','Smoothing'],['intensity','Intensité','Intensity'],['particles','Particules','Particles'],
+    ['speed','Vitesse','Speed'],['scale','Échelle','Scale'],['opacity','Opacité','Opacity'],
+    ['bass','Réactivité des basses','Bass response'],['mids','Réactivité des médiums','Mid response'],['treble','Réactivité des aigus','Treble response']
+  ]){
+    const [min,max]=effectRanges[key],input=element('input','','');
+    input.type='range';input.min=min;input.max=max;input.step=1;input.value=effects[key];
+    input.oninput=()=>{effects[key]=Number(input.value);};
+    input.onchange=saveVisual;
+    effectInputs[key]=input;
+    effectFields.append(visualField(local(fr,en),input));
+  }
+  const advanced=element('details','studio-utility','');
+  advanced.append(element('summary','',local('Réglages du visualiseur','Visualizer settings')),effectFields);
+  const profileKey='studio-visualizer-profiles';
+  const visualProfiles=()=>visualSchema.validate(profileKey,read(profileKey,[]))||[];
+  const visualSelect=element('select','','');
+  visualSelect.setAttribute('aria-label',local('Profils de visualiseur','Visualizer profiles'));
+  const visualName=element('input','','');visualName.maxLength=40;
+  visualName.setAttribute('aria-label',local('Nom du profil visuel','Visual profile name'));
+  visualName.placeholder=local('Nom du profil visuel','Visual profile name');
+  const visualStatus=element('p','studio-status','');visualStatus.setAttribute('role','status');
+  function listVisualProfiles(index){
+    visualSelect.replaceChildren(new Option(local('Choisir un profil','Choose a profile'),''),
+      ...visualProfiles().map((entry,i)=>new Option(entry.name,String(i))));
+    visualSelect.value=index===undefined?'':String(index);
+  }
+  const profileButton=(text,handler)=>{
+    const node=element('button','',text);node.type='button';node.onclick=handler;return node;
+  };
+  const visualTools=element('div','studio-toolbar','');
+  visualTools.append(visualSelect,visualName,
+    profileButton(local('Enregistrer','Save'),()=>{
+      const entries=visualProfiles(),name=visualName.value.trim();
+      if(!name||entries.length>=12||entries.some(entry=>entry.name.toLowerCase()===name.toLowerCase())){
+        visualStatus.textContent=local('Choisis un nom unique. Limite de 12 profils.','Choose a unique name. Limit of 12 profiles.');
+        return;
+      }
+      entries.push({name,visualizer:visualSettings()});save(profileKey,entries);
+      listVisualProfiles(entries.length-1);visualName.value='';
+      visualStatus.textContent=local('Profil enregistré.','Profile saved.');
+    }),
+    profileButton(local('Supprimer','Delete'),()=>{
+      const entries=visualProfiles();
+      if(!visualSelect.value||!entries[Number(visualSelect.value)]||!confirm(local('Supprimer ce profil ?','Delete this profile?')))return;
+      entries.splice(Number(visualSelect.value),1);save(profileKey,entries);listVisualProfiles();
+      visualStatus.textContent=local('Profil supprimé.','Profile deleted.');
+    }));
+  visualSelect.onchange=()=>{
+    const entry=visualSelect.value===''?null:visualProfiles()[Number(visualSelect.value)];
+    if(entry){loadVisual(entry.visualizer);saveVisual();}
+  };
+  listVisualProfiles();
+  advanced.append(visualTools,visualStatus);
   for(const control of [view,tint,customTint,sensitivity,speed])control.addEventListener('change',saveVisual);
-  signal.append(view,visualControls,signalCanvas,metrics,reset,element('p','settings-note',local(
+  window.addEventListener('spicify:studio-sync',event=>{
+    if(event.detail.includes('studio-visualizer'))loadVisual();
+    if(event.detail.includes(profileKey))listVisualProfiles();
+  });
+  signal.append(view,visualControls,signalCanvas,advanced,metrics,reset,element('p','settings-note',local(
     'Mesure après traitement et réglage du volume. Les crêtes sont mesurées aux échantillons. Le compteur de clipping indique les échantillons atteignant 0 dBFS.',
     'Measured after processing and volume. Peaks are sample peaks. The clipping counter shows samples that reach 0 dBFS.')));
   const brush=signalCanvas.getContext('2d');
   let signalData;
-  function paintSignal(){
+  const bands=new Float32Array(80);
+  const drawingMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  function drawEffect(mode,w,h,color,offset){
+    const average=(from,to)=>{
+      let sum=0;
+      for(let i=from;i<to;i++)sum+=bands[i];
+      return sum/(to-from);
+    };
+    const low=average(0,22), mid=average(22,53), high=average(53,80);
+    const radius=h*.42*effects.scale/100;
+    brush.save();
+    brush.translate(w/2,h/2);
+    brush.lineWidth=2;
+    if(mode==='pulse'||mode==='ambient'){
+      const spread=mode==='ambient'?Math.max(w,h)*.47:radius*(.5+low);
+      const glow=brush.createRadialGradient(0,0,0,0,0,Math.max(1,spread));
+      glow.addColorStop(0,color);glow.addColorStop(1,'transparent');
+      brush.globalAlpha=low*.62+mid*.28;
+      brush.fillStyle=glow;
+      brush.fillRect(-w/2,-h/2,w,h);
+    }else if(mode==='vinyl'||mode==='tunnel'){
+      for(let i=1;i<=12;i++){
+        const band=bands[Math.min(79,(i-1)*6)];
+        const size=radius*i/12;
+        const angle=mode==='tunnel'?offset+i*.2:i*.25;
+        const drift=mode==='tunnel'?i*2.2:0;
+        brush.globalAlpha=band*.7+i/95;
+        brush.beginPath();
+        brush.arc(Math.cos(angle)*drift,Math.sin(angle)*drift,size+band*6,offset+i*.12,offset+i*.12+Math.PI*(mode==='vinyl'?1.68:2));
+        brush.stroke();
+      }
+    }else if(mode==='aurora'||mode==='neon'){
+      for(let layer=0;layer<3;layer++){
+        brush.beginPath();
+        brush.globalAlpha=.22+layer*.21;
+        brush.lineWidth=mode==='aurora'?3+layer*2:2+layer*2;
+        for(let i=0;i<80;i++){
+          const x=(i/79-.5)*w*.94;
+          const y=Math.sin(i*.17+offset+layer*.9)*bands[i]*radius*(.8+layer*.15);
+          if(!i)brush.moveTo(x,y);else brush.lineTo(x,y);
+        }
+        brush.stroke();
+      }
+    }else if(mode==='particles'||mode==='galaxy'){
+      const orbit=mode==='galaxy';
+      for(let i=0;i<effects.particles;i++){
+        const band=bands[Math.floor(i*bands.length/effects.particles)], phase=i*2.399963+offset*(orbit?.8:.25);
+        const distance=(i%19)/19*radius*(1+band*.35);
+        const x=Math.cos(phase)*distance*(orbit?2.55:1.55);
+        const y=Math.sin(phase)*distance;
+        brush.globalAlpha=band*.8+high*.12;
+        brush.beginPath();brush.arc(x,y,1+band*(orbit?3.5:5),0,Math.PI*2);brush.fill();
+      }
+    }
+    brush.restore();
+  }
+  function paintSignal(now){
     const analyser=soundEngine.analyser;
     if(!brush||!analyser)return;
     const {width:w,height:h}=signalCanvas;
     const wave=view.value==='wave'||view.value==='minimal';
     const circular=view.value==='circle';
-    const strength=Number(sensitivity.value)/100;
+    const strength=Number(sensitivity.value)*effects.intensity/10_000;
     const count=wave?analyser.fftSize:analyser.frequencyBinCount;
     if(signalData?.length!==count)signalData=new Uint8Array(count);
     brush.clearRect(0,0,w,h);
+    signalCanvas.style.opacity=String(effects.opacity/100);
     const accent=customTint.checked?tint.value:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#a78bfa';
     brush.fillStyle=brush.strokeStyle=accent;
     if(wave){
@@ -188,11 +321,21 @@
       brush.stroke();
     }else{
       analyser.getByteFrequencyData(signalData);
-      for(let i=0;i<80;i++){
-        const start=Math.floor((count*.9)**(i/80))-1,end=Math.ceil((count*.9)**((i+1)/80));
+      for(let i=0;i<bands.length;i++){
+        const start=Math.floor((count*.9)**(i/bands.length))-1,end=Math.ceil((count*.9)**((i+1)/bands.length));
         let level=0;
         for(let j=start;j<end;j++)level=Math.max(level,signalData[j]||0);
-        const ratio=Math.min(1,level*strength/255);
+        const response=i<22?effects.bass:i<53?effects.mids:effects.treble;
+        const target=Math.min(1,level*strength*response/25_500);
+        bands[i]+=(target-bands[i])*(1-effects.smoothing/100);
+      }
+      if(!['spectrum','circle'].includes(view.value)){
+        const phase=drawingMotion.matches||settings.motion===false?0:now*effects.speed/180_000;
+        drawEffect(view.value,w,h,accent,phase);
+        return;
+      }
+      for(let i=0;i<bands.length;i++){
+        const ratio=bands[i];
         if(circular){
           const angle=i*2*Math.PI/80-Math.PI/2;
           const x=Math.cos(angle),y=Math.sin(angle),radius=h*.23,reach=radius+ratio*h*.24;
@@ -330,18 +473,20 @@
     'A profile saves both equalizers and the preamp. Your selected volume stays the same.')));
   root.append(status,signal,eq,devices);
 
-  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   let peakBuffer;
   function draw(now){
     frame=0;
     if(!wanted||!dialog.open||document.hidden)return;
     frame=requestAnimationFrame(draw);
-    const fps=reducedMotion.matches||settings.motion===false?8:Number(speed.value);
+    const fps=drawingMotion.matches||settings.motion===false?8:Math.min(Number(speed.value),innerWidth<760?30:60);
     if(now-lastDraw<1000/fps)return;
     lastDraw=now;
     if(drawCurve){paintCurve();drawCurve=false;}
     if(soundEngine.context?.state!=='running')return;
-    paintSignal();
+    if(!audio.paused||signalData){
+      paintSignal(now);
+      if(audio.paused)signalData=undefined;
+    }
     if(usingFallback&&soundEngine.analyser&&!audio.paused){
       const analyser=soundEngine.analyser;
       if(peakBuffer?.length!==analyser.fftSize)peakBuffer=new Float32Array(analyser.fftSize);

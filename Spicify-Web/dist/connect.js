@@ -6,6 +6,27 @@
   const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
   const deviceType=apple?'iphone':/Windows/.test(navigator.userAgent)?'windows':/Android/.test(navigator.userAgent)?'android':'web';
   const sharedKeys=['theme','accent','accentEnabled','dynamicColors','motion','autoplay','sort','shuffle','repeat','crossfade'];
+  const studioSchema=window.spicifyStudioPreferences;
+  const studioEnabled=()=>read('connect-studio-enabled',false)===true;
+  function localStudio(){
+    return Object.fromEntries(studioSchema.keys.flatMap(key=>{
+      if(localStorage.getItem(storagePrefix+key)===null)return [];
+      const value=studioSchema.validate(key,read(key,null));
+      return value===undefined?[]:[[key,{value}]];
+    }));
+  }
+  function applyStudio(preferences){
+    if(!studioEnabled())return;
+    const changed=[];
+    for(const key of studioSchema.keys){
+      if(!Object.hasOwn(preferences,key))continue;
+      const value=studioSchema.validate(key,preferences[key]?.value);
+      if(value===undefined||JSON.stringify(value)===JSON.stringify(studioSchema.validate(key,read(key,null))))continue;
+      save(key,value);
+      changed.push(key);
+    }
+    if(changed.length)window.dispatchEvent(new CustomEvent('spicify:studio-sync',{detail:changed}));
+  }
   const nameDefaults={iphone:'iPhone / iPad',windows:'PC Windows',android:'Android',web:'Navigateur'};
   const desktop=window.spicifyDesktop;
   const saveSession=value=>desktop?desktop.saveCredential(value):save('connect-session',value);
@@ -46,7 +67,7 @@
         return [list.connectId||list.id,{name:list.name,tracks:[...local,...remote].slice(0,500),cover:list.cover||null}];
       })),
       history:history.map(ref).filter(Boolean).slice(0,200),
-      preferences:Object.fromEntries(sharedKeys.map(key=>[key,settings[key]])),
+      preferences:{...Object.fromEntries(sharedKeys.map(key=>[key,settings[key]])),...(studioEnabled()?localStudio():{})},
     };
   }
   function difference(old,next){
@@ -115,6 +136,7 @@
     }
     history=[...new Set(model.history.map(ref=>findTrack(ref,library)?.id).filter(Boolean))].slice(0,200);
     for(const key of sharedKeys)if(own(model.preferences,key))settings[key]=model.preferences[key];
+    applyStudio(model.preferences);
   }
   function persistModel(){
     save('favorites',[...favorites]);save('favorite-dates',favoriteDates);save('playlists',playlists);save('history',history);
@@ -140,13 +162,17 @@
     return result;
   }
   function localCopy(){
-    return {favorites:[...favorites],playlists,history,settings:{...settings},position:lastPosition,queue:[...queue]};
+    return {favorites:[...favorites],playlists,history,settings:{...settings},position:lastPosition,queue:[...queue],studio:localStudio()};
   }
   function restoreLocal(message){
     const restore=original();
     if(restore){
       for(const key of ['favorites','playlists','history','settings','position'])save(key,restore[key]);
       save('connect-restore-queue',restore.queue||[]);
+      if(restore.studio)for(const key of studioSchema.keys){
+        if(own(restore.studio,key))save(key,restore.studio[key].value);
+        else localStorage.removeItem(storagePrefix+key);
+      }
     }
     saveSession(null);save('connect-checkpoint',null);save('connect-local-before',null);
     if(message)save('connect-flash',message);
@@ -159,6 +185,24 @@
   $('connect-device-name').value=nameDefaults[deviceType];
   $('connect-host').value=read('connect-origin','');
   const menu=$('account-menu');
+  const studioSync=element('input','','');
+  studioSync.type='checkbox';
+  studioSync.id='connect-studio-sync';
+  studioSync.checked=studioEnabled();
+  const studioSyncLabel=element('label','studio-field','');
+  studioSyncLabel.append(studioSync,locale('Synchroniser le Studio avec mon compte','Sync Studio with my account'));
+  const studioSyncHint=element('p','studio-status',locale(
+    'Sur un compte déjà configuré, les réglages enregistrés en ligne sont récupérés à la prochaine synchronisation.',
+    'On an existing account, saved cloud settings are loaded on the next sync.'));
+  $('connect-account').append(studioSyncLabel,studioSyncHint);
+  let fetchStudio=false;
+  studioSync.onchange=()=>{
+    const previous=original();
+    if(studioSync.checked&&previous&&!own(previous,'studio'))save('connect-local-before',{...previous,studio:localStudio()});
+    save('connect-studio-enabled',studioSync.checked);
+    fetchStudio=studioSync.checked;
+    if(session)schedule(0);
+  };
   function openAccount(section){
     menu.open=false;
     $('open-connect').click();
@@ -540,12 +584,18 @@
         diff=difference(stateBlank(),sent);
         if(!firstPreferences)delete diff.preferences;
       }
+      const studioRefresh=fetchStudio;
+      if(!batch&&studioRefresh&&diff.preferences){
+        diff={...diff,preferences:Object.fromEntries(Object.entries(diff.preferences).filter(([key])=>!studioSchema.keys.includes(key)))};
+        if(!Object.keys(diff.preferences).length)delete diff.preferences;
+      }
       if(batch)diff=batch.diff;
       else if(Object.keys(diff).length)batch={id:crypto.randomUUID(),diff,sent};
       const started=performance.now();
-      const result=await request('sync',{revision:baseline?Math.max(revision,revisionCache):-1,changes:diff,
+      const result=await request('sync',{revision:baseline&&!studioRefresh?Math.max(revision,revisionCache):-1,changes:diff,
         patchId:batch?.id,playback:playback(),acks:sentAcks},activeSession);
       if(session!==activeSession)return;
+      if(studioRefresh)fetchStudio=false;
       diagnostic.latency=Math.round(performance.now()-started);
       diagnostic.lastSync=new Date().toISOString();
       if(hadFailure){diagnostic.reconnections++;hadFailure=false;}
@@ -558,6 +608,9 @@
         const model=fromServer(result.state);
         project(model);
         baseline=capture();
+        if(result.studioPreferences&&studioEnabled()){
+          for(const key of studioSchema.keys)if(!own(model.preferences,key))delete baseline.preferences[key];
+        }
         if(Object.keys(during).length)project(applyDiff(model,during));
         persistModel();
         revision=revisionCache=result.revision;

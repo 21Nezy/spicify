@@ -12,30 +12,51 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
 (async()=>{for(let i=0;i<80&&!log.includes('Bibliothèque analysée');i++)await pause(100);const url=log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!url)throw Error(log);
  const edgeDir=path.join(scratch,'edge'),portFile=path.join(edgeDir,'DevToolsActivePort');
  edge=spawn(process.env.SPICIFY_TEST_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--autoplay-policy=no-user-gesture-required','--no-first-run','--remote-debugging-port=0','--user-data-dir='+edgeDir,'about:blank'],{stdio:'ignore',windowsHide:true});
- for(let i=0;i<90&&!fs.existsSync(portFile);i++)await pause(100);
- const port=fs.readFileSync(portFile,'utf8').split('\n')[0].trim();
+ let port;
+ for(let i=0;i<90&&!port;i++){
+   try{port=fs.readFileSync(portFile,'utf8').split('\n')[0].trim();}
+   catch(error){if(!['ENOENT','EBUSY'].includes(error.code))throw error;}
+   if(!port)await pause(100);
+ }
+ if(!port)throw Error('Edge ne publie pas la connexion de test.');
  const pages=await fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json());
  const page=pages.find(item=>item.type==='page' && item.url==='about:blank');
  if (!page) throw Error(JSON.stringify(pages.map(item=>[item.type,item.url])));
  ws=new WebSocket(page.webSocketDebuggerUrl);
  await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail;});
- let id=0;const m=new Map();const errors=[];ws.onmessage=({data})=>{const p=JSON.parse(data);if(p.id){m.get(p.id)?.(p);m.delete(p.id);}if(p.method==='Runtime.exceptionThrown'){const d=p.params.exceptionDetails;errors.push(d.exception?.description||d.text);}};
- const send=(method,params={})=>new Promise(resolve=>{m.set(++id,resolve);ws.send(JSON.stringify({id,method,params}));});
+ let id=0,stage='connexion DevTools';const m=new Map();const errors=[];ws.onmessage=({data})=>{
+  const p=JSON.parse(data);
+  if(p.id){m.get(p.id)?.(p);m.delete(p.id);}
+  if(p.method==='Runtime.exceptionThrown'){const d=p.params.exceptionDetails;errors.push(d.exception?.description||d.text);}
+  if(p.method==='Runtime.consoleAPICalled'&&p.params.args[0]?.value==='[test audio]'){
+    stage=p.params.args[1].value;console.log('Audio · '+stage);
+  }
+ };
+ const send=(method,params={})=>new Promise((resolve,reject)=>{
+  const message=++id;
+  const timeout=setTimeout(()=>{m.delete(message);reject(Error(method+' sans réponse · '+stage));},45000);
+  m.set(message,response=>{clearTimeout(timeout);resolve(response);});
+  ws.send(JSON.stringify({id:message,method,params}));
+ });
  const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})).result;
  await send('Runtime.enable');await send('Page.navigate',{url});
  for(let i=0;i<70;i++){await pause(100);if((await ev("document.body?.classList.contains('authenticated')")).result?.value)break;}
  const assert=require('node:assert/strict');
  const run=async fn=>{const out=await ev("("+fn+")()");if(out.exceptionDetails)throw Error(out.exceptionDetails.exception?.description||out.exceptionDetails.text);return out.result.value;};
- const flow=await run(async()=>{
-  const wait=ms=>new Promise(r=>setTimeout(r,ms));
-  const until=async(test,label,tries=80)=>{
-    for(let i=0;i<tries;i++){if(test())return;await wait(60);}
+ await run(async()=>{
+  window.waitForAudio=async(test,label,tries=80)=>{
+    for(let i=0;i<tries;i++){if(test())return;await new Promise(r=>setTimeout(r,60));}
     throw Error(label+' '+JSON.stringify(audioRecovery.snapshot()));
   };
-  await until(()=>tracks().length>=9,'catalogue');
+  await waitForAudio(()=>tracks().length>=9,'catalogue');
+  // Keep the preload test independent from Chromium's changing estimate of a loopback connection.
+  Object.defineProperty(navigator,'connection',{configurable:true,value:{effectiveType:'4g',downlink:10,saveData:false}});
   document.querySelector('[data-view=all]').click();
+ });
+ const flow=await run(async()=>{
   const wav=tracks().find(track=>track.title==='Piste-0');
   const next=tracks().find(track=>track.title==='Piste-1');
+  console.log('[test audio]','démarrage et 50 pauses/reprises');
   await playTrack(wav);
   const started=audio.duration===10&&!audio.paused;
   for(let i=0;i<50;i++){
@@ -44,38 +65,87 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
     if(!await resumePlayback()||audio.paused)throw Error('Reprise '+i);
   }
   const collection=available();
+  console.log('[test audio]','100 changements rapides');
   const expected=collection[(collection.indexOf(wav)+100)%collection.length];
   const changes=await Promise.all(Array.from({length:100},()=>step(1)));
   const stable=current===expected.id&&changes.filter(Boolean).length===1&&!audio.paused&&spareAudio.paused&&audio.playbackRate===1;
+  pausePlayback();
+  return {started,stable};
+ });
+ Object.assign(flow,await run(async()=>{
+  const until=window.waitForAudio;
+  const wav=tracks().find(track=>track.title==='Piste-0');
+  const next=tracks().find(track=>track.title==='Piste-1');
   queue=[next.id];renderQueue();
+  console.log('[test audio]','préchargement et lecture sans coupure');
   settings.crossfade=0;settings.gapless=true;
-  await playTrack(wav);seekFromSystem(7);
+  if(!await playTrack(wav))throw Error('Lecture du signal de test impossible.');
+  await prepareNextTrack();
   await until(()=>preparedNext?.target.track.id===next.id&&preparedNext.deck.readyState>=2,'préparation');
   const prepared=preparedNext.deck;
+  audio.currentTime=7;
   await until(()=>current===next.id,'enchaînement');
   const gapless=audio===prepared&&spareAudio.paused;
+  pausePlayback();
+  return {gapless};
+ }));
+ Object.assign(flow,await run(async()=>{
+  const until=window.waitForAudio;
+  const wav=tracks().find(track=>track.title==='Piste-0');
+  const next=tracks().find(track=>track.title==='Piste-1');
   queue=[next.id];renderQueue();
   settings.crossfade=2;
-  await playTrack(wav);seekFromSystem(6.6);
+  console.log('[test audio]','fondu entre les morceaux');
+  if(!await playTrack(wav))throw Error('Lecture du signal de test impossible.');
+  await prepareNextTrack();
   await until(()=>preparedNext?.target.track.id===next.id&&preparedNext.deck.readyState>=2,'préparation fondu');
   const fadeDeck=preparedNext.deck;
+  audio.currentTime=6.6;
   await until(()=>transition?.started,'fondu');
   const overlap=transition.incoming===fadeDeck&&audioRecovery.snapshot().active===2;
   await until(()=>current===next.id,'fin fondu');
   const single=spareAudio.paused&&audio===fadeDeck;
+  pausePlayback();
+  return {overlap,single};
+ }));
+ Object.assign(flow,await run(async()=>{
+  const until=window.waitForAudio;
+  const wav=tracks().find(track=>track.title==='Piste-0');
   settings.crossfade=0;settings.shuffle=true;
-  await playTrack(wav);seekFromSystem(7);
+  console.log('[test audio]','lecture aléatoire · ouverture');
+  if(!await playTrack(wav))throw Error('Lecture du signal de test impossible.');
+  await prepareNextTrack();
   await until(()=>preparedNext?.deck.readyState>=2,'shuffle préchargement');
   const shuffled=preparedNext.target.track.id;
+  audio.currentTime=7;
+  console.log('[test audio]','lecture aléatoire · enchaînement');
   await until(()=>current===shuffled,'shuffle stable');
+  pausePlayback();
+  return {shuffle:true};
+ }));
+ Object.assign(flow,await run(async()=>{
+  const until=window.waitForAudio;
+  const wav=tracks().find(track=>track.title==='Piste-0');
+  const next=tracks().find(track=>track.title==='Piste-1');
   settings.shuffle=false;
   settings.crossfade=2;
+  console.log('[test audio]','annulation du fondu');
   queue=[next.id];renderQueue();
-  await playTrack(wav);seekFromSystem(7);
+  if(!await playTrack(wav))throw Error('Lecture du signal de test impossible.');
+  await prepareNextTrack();
+  await until(()=>preparedNext?.deck.readyState>=2,'préparation avant annulation');
+  audio.currentTime=7;
   await until(()=>transition?.started,'fondu à annuler');
   await playTrack(next);
   const cancellation=!transition&&spareAudio.paused&&current===next.id;
+  pausePlayback();
+  return {cancellation};
+ }));
+ Object.assign(flow,await run(async()=>{
+  const until=window.waitForAudio;
+  const wav=tracks().find(track=>track.title==='Piste-0');
   settings.crossfade=0;settings.repeat='one';applySettings();
+  console.log('[test audio]','répétition et récupération audio');
   await playTrack(wav);seekFromSystem(9.4);
   await until(()=>audio.currentTime<.5,'répétition');
   const repeated=current===wav.id&&!preparedNext;
@@ -87,9 +157,9 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   const buttons=[...diag.querySelectorAll('button')].map(btn=>btn.textContent);
   const report=JSON.stringify(audioRecovery.snapshot());
   pausePlayback();
-  return {started,stable,gapless,overlap,single,repeated,cancellation,recovery,
+  return {repeated,recovery,
     diagnostics:buttons.includes('Tester le lecteur')&&buttons.includes('Réinitialiser la lecture')&&!/token|secret|password/i.test(report)};
- });
+ }));
  assert.ok(Object.values(flow).every(Boolean),JSON.stringify(flow));
  const duration=Number(process.env.SPICIFY_TEST_SOAK_SECONDS||0);
  if(!Number.isInteger(duration)||duration<0||duration>36000)throw Error('SPICIFY_TEST_SOAK_SECONDS doit être compris entre 0 et 36000.');

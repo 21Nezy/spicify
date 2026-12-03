@@ -187,20 +187,8 @@
     button.onclick=action;
     return button;
   }
-  function groups(kind, library) {
-    const result = new Map();
-    for (const track of library) {
-      const name = kind === 'albums' ? track.album : track.artist;
-      if (!name) continue;
-      const key = normalize(kind === 'albums' ? name + ' · ' + track.artist : name);
-      if (!result.has(key)) result.set(key,{name,tracks:[]});
-      result.get(key).tracks.push(track);
-    }
-    return [...result.values()];
-  }
-  function selectGroup(kind,group) {
-    view=kind; groupSelection=group; search.value=''; render();
-  }
+  const groups=(kind,library)=>window.spicifyNavigation.groups(kind,library);
+  const selectGroup=(kind,group)=>window.spicifyNavigation.open(kind,group);
   function groupCard(kind,group) {
     const track=group.tracks.find(track=>track.artwork) || group.tracks[0];
     const hint=kind==='albums' ? track.artist : group.tracks.length + text(' titre(s)',' song(s)');
@@ -312,6 +300,7 @@
       $('count').textContent=String(entries.length);
     }
     const group=groupView?groupSelection:null;
+    window.spicifyNavigation.groupDetails(view,group);
     const list=searching?null:activePlaylist();
     tint(header,group?.tracks.find(track=>track.artwork)?.artwork || (list ? playlistCover(list) : null));
     const page=(searching?'search':view)+String(group?.name||'');

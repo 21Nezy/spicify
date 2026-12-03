@@ -2,20 +2,28 @@
 
 ## Point de restauration
 
-La branche locale `studio-700-snapshot` conserve le commit `2c2b8b8`, qui correspond à la 7.00 publiée. Pour examiner cet état ou préparer un retour arrière, créer une branche à partir de ce point dans une copie de travail séparée. Les changements sont limités aux ressources d’interface. Le retour arrière du code ne demande aucune restauration de base de données ni de fichiers audio.
+La branche locale `studio-700-snapshot` conserve le commit `2c2b8b8`, qui correspond à la 7.00 publique. Pour examiner cet état ou préparer un retour arrière, créer une branche à partir de ce point dans une copie de travail séparée. Le serveur stocke les préférences Studio dans le document Connect existant, sans migration. Le retour arrière du code ne demande aucune restauration de la base ni des fichiers audio.
 
 ## État du Studio
 
-- La base 7.00 comprend déjà le Studio de thèmes, le minuteur, la palette de commandes et un éditeur de pochettes pour les playlists.
-- Le Studio propose maintenant cinq dispositions de panneaux sur grand écran, un réglage des deux largeurs et un ordre personnalisable pour six sections d’accueil. Sur mobile, seules les commandes d’organisation de l’accueil sont affichées.
-- Les dimensions passent par les limites de largeur du lecteur. L’organisation de l’accueil déplace les sections existantes et laisse leurs contenus, leurs commandes et leurs règles d’affichage intacts. Les préférences supplémentaires sont bornées et enregistrées sur l’appareil.
-- L’accueil mobile peut garder ses propres réglages. Il reprend la disposition existante jusqu’à la première personnalisation. Le Studio peut enregistrer et rappeler jusqu’à douze profils nommés.
-- Le visualiseur réutilise le signal de l’Audio Lab. Il propose spectre, forme d’onde, spectre circulaire et onde minimale, avec couleur, sensibilité et limite de fréquence d’affichage. Il affiche moins d’images quand les animations sont réduites.
-- Le test Edge vérifie la séparation PC/mobile, l’application d’un profil et la réponse du spectre circulaire à un fichier de référence de 440 Hz.
+- Le Studio propose onze thèmes, des profils personnalisés, une finition mate, verre ou adaptative, un réglage de l’intensité des couleurs de pochette et un rapport de contraste du texte.
+- Les dispositions règlent la largeur des panneaux, la densité des listes, la taille du lecteur et des pochettes. L’accueil mobile peut garder ses propres réglages. Le Studio peut enregistrer jusqu’à douze dispositions nommées.
+- L’accueil peut réorganiser ou masquer six sections, épingler des albums et artistes et ajouter jusqu’à trois widgets. Le catalogue et les playlists restent accessibles par leur navigation habituelle.
+- Les douze visualisations réutilisent le signal de l’Audio Lab. L’utilisateur peut régler la fréquence d’affichage, la sensibilité et les paramètres de l’effet, puis enregistrer des profils. Le mode à animations réduites limite le mouvement et le visualiseur s’arrête quand l’onglet est masqué.
+- L’éditeur de pochettes accepte jusqu’à quatre images locales, avec collage, rotation, recadrage, texte, export JPEG et enregistrement dans la playlist.
+- Les raccourcis personnalisés utilisent Alt + Maj et une lettre. Ctrl + K ouvre la palette avec recherche de commandes, morceaux, artistes, albums et playlists.
+- Le plein écran Focus garde la pochette, les commandes et la progression. Le minuteur propose une durée personnalisée et un fondu facultatif. Sur iOS, le fondu nécessite que le moteur audio soit actif.
+- La synchronisation Studio est facultative dans le compte Connect. Le navigateur et le serveur utilisent le même schéma strict. Une sauvegarde de profil inclut les préférences Studio et la restauration conserve les valeurs locales déjà présentes.
 
-## Validation restante avant la 7.10
+## Vérifications effectuées
 
-- Achever la disposition du lecteur et des listes, les widgets et l’épinglage d’artistes et d’albums.
-- Vérifier le Studio de pochettes existant, ajouter les visualisations et réglages restants, et compléter les raccourcis et la synchronisation des personnalisations.
-- Vérifier les thèmes, la navigation au clavier, le transfert Connect, la lecture en arrière-plan sur iPhone et mesurer les performances du Studio.
-- Conserver un point de restauration après validation de la 7.00 avant de commencer la 7.10.
+- Edge a vérifié les onze thèmes, les douze visualisations avec le signal de référence à 440 Hz, l’import d’une pochette, les widgets, les profils PC et mobile, un conflit de raccourcis et l’arrêt avec fondu. Le Studio tient dans huit tailles de fenêtre testées, en incluant le portrait et le paysage mobiles simulés.
+- Le parcours Edge a exécuté cinquante pauses et reprises à vitesse 1. Il a aussi vérifié le cache du service worker. Dans la dernière exécution, une liste fictive de 5 000 morceaux a affiché 17 lignes, avec 19 ms pour le rendu de la liste et 49 ms pour une recherche dans la palette sur le PC de test.
+- Le serveur local a vérifié le refus des données invalides, l’isolation des comptes, la synchronisation entre deux appareils et le transfert avec confirmation. Un parcours Edge séparé a vérifié l’application du thème à l’activation de Connect et la désactivation du réglage.
+- L’exécutable Electron de la candidate a passé le contrôle de lecture en ligne, du mini-lecteur, du Studio, de la navigation et des favoris.
+
+## Limites de validation
+
+- Safari et la PWA sur un iPhone physique, la lecture en arrière-plan et le transfert audio PC vers iPhone sont à vérifier sur les appareils concernés. Le test du protocole Connect a tourné sur une base SQLite temporaire. Supabase et Render restent à valider lors du déploiement autorisé.
+- La palette couvre les commandes et le catalogue. La recherche d’appareils et l’historique des commandes restent à ajouter. L’éditeur d’accueil propose quatre widgets, avec une sélection maximale de trois.
+- Le test audio complet a franchi les pauses et reprises, les changements rapides, le préchargement, l’enchaînement sans coupure et l’aléatoire. La dernière exécution a dépassé le délai DevTools à l’étape d’annulation du fondu. Le scénario complet reste à valider.

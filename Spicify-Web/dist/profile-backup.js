@@ -18,7 +18,8 @@
   async function download(){
     window.dispatchEvent(new Event('spicify:flush-insights'));
     const profile={format:'spicify-profile',version:1,
-      preferences:Object.fromEntries(keys.map(key=>[key,read(key,null)])),
+      preferences:Object.fromEntries([...keys,...window.spicifyStudioPreferences.keys].flatMap(key=>
+        localStorage.getItem(storagePrefix+key)===null&&!keys.includes(key)?[]:[[key,read(key,null)]])),
       playlists:playlists.filter(list=>list.id.startsWith('playlist-')),
       favorites:[...favorites],history,
       server:window.privateApiReady?await api('/api/profile-backup'):null};
@@ -160,6 +161,11 @@
       if(input[key]&&typeof input[key]==='object'&&!Array.isArray(input[key]))values[key]={...read(key,{}),...input[key]};
     for(const key of ['notifications','panel-library-collapsed','panel-now-collapsed'])if(typeof input[key]==='boolean')values[key]=input[key];
     for(const key of ['panel-library-width','panel-now-width'])if(Number.isFinite(input[key]))values[key]=Math.max(0,Math.min(1000,input[key]));
+    for(const key of window.spicifyStudioPreferences.keys){
+      if(!Object.hasOwn(input,key)||localStorage.getItem(storagePrefix+key)!==null)continue;
+      const valid=window.spicifyStudioPreferences.validate(key,input[key]);
+      if(valid!==undefined)values[key]=valid;
+    }
     const position=input.position;
     if(typeof position?.id==='string'&&Number.isFinite(position.seconds))values.position={id:position.id,seconds:Math.max(0,position.seconds)};
     const changes=Object.entries(values).map(([key,value])=>[storagePrefix+key,JSON.stringify(value)]);

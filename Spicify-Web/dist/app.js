@@ -46,8 +46,9 @@ function setDeckTrack(deck,track) {
   soundEngine?.trackChanged(deck,track);
 }
 function setDeckVolume(deck,value) {
-  deckVolume.set(deck,value);
-  if (!soundEngine?.setVolume(deck,value)) deck.volume=value;
+  const effective=value*(window.spicifySleepGain?.()??1);
+  deckVolume.set(deck,effective);
+  if (!soundEngine?.setVolume(deck,effective)) deck.volume=effective;
 }
 let transition = null;
 let fadeAttempted = 0;
@@ -246,6 +247,8 @@ function renderHome() {
   $('highlights').hidden = !home || (!library.length && !playlists.length);
   if (!home) return;
   renderHomePlaylists('home-pinned', [...pinnedPlaylists]);
+  window.spicifyPinnedGroups?.(library);
+  window.spicifyHomeWidgets?.(library);
   renderHomePlaylists('home-recent', recentPlaylists);
   const resume = $('resume-card');
   const track = library.find(item => item.id === lastPosition?.id);
@@ -372,12 +375,16 @@ for (const [id,{panel}] of Object.entries(sidePanels)) {
     grip.setAttribute('aria-valuenow', panel.offsetWidth);
   };
   const setWidth = width => {
-    workspace.style.setProperty(property, Math.round(Math.max(minimum,Math.min(maximum(),width))) + 'px');
+    const pixels=Math.round(Math.max(minimum,Math.min(maximum(),width)));
+    workspace.style.setProperty(property, pixels + 'px');
+    return pixels;
   };
   const stored = read(key, 0);
   if (Number.isFinite(stored) && stored > 0) workspace.style.setProperty(property, stored + 'px');
   new ResizeObserver(refresh).observe(panel);
-  const persist = () => save(key, panel.offsetWidth);
+  const persist = width => {
+    if(!window.spicifyStudioResize?.(id,width))save(key,width);
+  };
   let drag;
   grip.addEventListener('pointerdown', event => {
     if (event.button !== 0 || drag) return;
@@ -390,15 +397,14 @@ for (const [id,{panel}] of Object.entries(sidePanels)) {
     if (event.pointerId === drag?.id) setWidth(drag.width + direction * (event.clientX - drag.x) / drag.scale);
   });
   grip.addEventListener('lostpointercapture', () => {
-    if (drag && panel.offsetWidth && workspace.style.getPropertyValue(property)) persist();
+    if (drag && panel.offsetWidth && workspace.style.getPropertyValue(property)) persist(panel.offsetWidth);
     drag = undefined;
     grip.classList.remove('resizing');
   });
   grip.addEventListener('keydown', event => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
-    setWidth(panel.offsetWidth + direction * (event.key === 'ArrowLeft' ? -16 : 16));
-    persist();
+    persist(setWidth(panel.offsetWidth + direction * (event.key === 'ArrowLeft' ? -16 : 16)));
   });
 }
 
@@ -449,6 +455,7 @@ collectionSearch.onkeydown = event => {
 };
 setCollectionSearch(false);
 function render() {
+  window.spicifyNavigation?.record();
   if (view !== 'mix') selectedMix = null;
   const searching = Boolean($('search').value.trim());
   const groupView = !searching && ['albums','artists'].includes(view);
@@ -971,7 +978,7 @@ function stableNextTarget(){
   return target?null:target;
 }
 function transitionDuration(target){
-  if(!target||audioDirectMode()||window.spicifySleepAtTrackEnd?.())return 0;
+  if(!target||audioDirectMode()||window.spicifySleepAtTrackEnd?.()||window.spicifySleepFading?.())return 0;
   if(settings.albumNoCrossfade&&settings.crossfade){
     const from=deckTrack.get(audio),to=target.track;
     if(from?.album&&from.album===to.album&&
@@ -1212,7 +1219,7 @@ db.then(connection => new Promise((resolve, reject) => {
 render();
 
 
-function applySettings(){if(!transition)setDeckVolume(audio,settings.volume);audio.loop=settings.repeat === 'one' || settings.repeat === true;if(!settings.autoplay || audio.loop){discardPreload();stopFade();}document.documentElement.dataset.theme=settings.theme;document.documentElement.dataset.motion=String(settings.motion);document.documentElement.style.setProperty('--accent',settings.accentEnabled ? settings.accent : 'var(--neutral-accent)');$('volume').value=$('settings-volume').value=settings.volume;$('autoplay').checked=settings.autoplay;$('accent').value=[...$('accent').options].some(option=>option.value===settings.accent)?settings.accent:'custom';$('accent').disabled=!settings.accentEnabled;$('accent-enabled').checked=settings.accentEnabled;for(const k of ['shuffle','repeat'])$(k).setAttribute('aria-pressed',String(settings[k]));$('repeat').title=settings.repeat==='all'?'Répéter la collection':audio.loop?'Répéter le titre':'Sans répétition';if(!window.spicifyPlayer)$('repeat').textContent=audio.loop?'↻¹':settings.repeat==='all'?'↻∞':'↻';window.spicifyPlayer?.controls();save('settings',settings);}
+function applySettings(){if(!transition)setDeckVolume(audio,settings.volume);audio.loop=(settings.repeat === 'one' || settings.repeat === true)&&!window.spicifySleepAtTrackEnd?.();if(!settings.autoplay || audio.loop){discardPreload();stopFade();}document.documentElement.dataset.theme=settings.theme;document.documentElement.dataset.motion=String(settings.motion);document.documentElement.style.setProperty('--accent',settings.accentEnabled ? settings.accent : 'var(--neutral-accent)');$('volume').value=$('settings-volume').value=settings.volume;$('autoplay').checked=settings.autoplay;$('accent').value=[...$('accent').options].some(option=>option.value===settings.accent)?settings.accent:'custom';$('accent').disabled=!settings.accentEnabled;$('accent-enabled').checked=settings.accentEnabled;for(const k of ['shuffle','repeat'])$(k).setAttribute('aria-pressed',String(settings[k]));$('repeat').title=settings.repeat==='all'?'Répéter la collection':audio.loop?'Répéter le titre':'Sans répétition';if(!window.spicifyPlayer)$('repeat').textContent=audio.loop?'↻¹':settings.repeat==='all'?'↻∞':'↻';window.spicifyPlayer?.controls();save('settings',settings);}
 $('shuffle').onclick=()=>{settings.shuffle=!settings.shuffle;applySettings();};
 $('repeat').onclick=()=>{settings.repeat=audio.loop?'all':settings.repeat==='all'?false:'one';applySettings();};
 for(const k of ['volume','settings-volume'])$(k).oninput=()=>{settings.volume=Number($(k).value);applySettings();};

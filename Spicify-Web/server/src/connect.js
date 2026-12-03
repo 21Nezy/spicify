@@ -2,6 +2,7 @@ const crypto=require('node:crypto');
 const totp=require('./totp');
 const {promisify}=require('node:util');
 const {rateLimit}=require('express-rate-limit');
+const studioPreferences=require('../../dist/studio-preferences');
 const scrypt=promisify(crypto.scrypt);
 const DEVICE_ALIVE=22000, SESSION=30*86400000, COMMAND_TTL=32000;
 const idOk=value=>typeof value==='string'&&/^[\w.-]{1,120}$/.test(value);
@@ -62,7 +63,12 @@ function changes(input){
   });
  }
  if(input.preferences&&typeof input.preferences==='object'){
-  output.preferences=Object.fromEntries(Object.entries(input.preferences).filter(([key,value])=>own(preferenceValues,key)&&preference(key,value)));
+  output.preferences=Object.fromEntries(Object.entries(input.preferences).flatMap(([key,value])=>{
+   if(own(preferenceValues,key)&&preference(key,value))return [[key,value]];
+   if(!studioPreferences.keys.includes(key)||!own(value,'value')||Object.keys(value).length!==1)return [];
+   const valid=studioPreferences.validate(key,value.value);
+   return valid===undefined?[]:[[key,{value:valid}]];
+  }));
  }
  return output;
 }
@@ -598,7 +604,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
    return {
     username:doc.username,displayName:doc.displayName||doc.username,self:device.id,devices:activeDevices(doc,now),activeDevice:doc.activeDevice,
     playback:doc.playback,feedback:doc.feedback||'',transfer:doc.transfer?{target:doc.transfer.target,expires:doc.transfer.expires}:null,
-    revision:doc.state.revision,
+    revision:doc.state.revision,studioPreferences:true,
     state:Number(req.body?.revision)===doc.state.revision?null:doc.state,
     commands:doc.commands.filter(command=>command.target===device.id)
    };

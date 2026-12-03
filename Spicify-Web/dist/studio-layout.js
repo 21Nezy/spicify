@@ -4,8 +4,8 @@
   const home = $('highlights');
   const workspace = document.querySelector('.workspace');
   const sections = [
-    ['resume', label('Reprendre', 'Resume'), ['resume-card']],
-    ['pinned', label('Playlists épinglées', 'Pinned playlists'), ['home-pinned']],
+    ['resume', label('Reprendre et widgets', 'Resume and widgets'), ['resume-card','studio-home-widgets']],
+    ['pinned', label('Épinglés', 'Pinned'), ['home-pinned','studio-pinned-groups']],
     ['recent', label('Playlists récentes', 'Recent playlists'), ['home-recent']],
     ['mixes', label('Mixes', 'Mixes'), ['highlights-title', 'cards']],
     ['discover', label('Découverte', 'Discover'), ['home-discovery']],
@@ -28,32 +28,65 @@
     immersive: [172, 360],
     compact: [150, 185]
   };
+  const defaultDisplay={density:'default',player:'default',covers:'default'};
+  const displays={
+    minimal:{...defaultDisplay,player:'small'},
+    library:{...defaultDisplay,density:'spacious'},
+    immersive:{...defaultDisplay,player:'large',covers:'large'},
+    compact:{density:'compact',player:'small',covers:'small'}
+  };
   const clampSize = (value, min, max) =>
     Number.isInteger(value) && value >= min && value <= max ? value : 0;
   function normalize(value) {
     const order = Array.isArray(value?.order) ? value.order.filter(id => blocks.has(id)) : [];
-    return {
+    const layout={
       order: [...new Set([...order, ...ids])],
       hidden: Array.isArray(value?.hidden) ? ids.filter(id => value.hidden.includes(id)) : [],
       left: clampSize(value?.left, 150, 380),
       right: clampSize(value?.right, 185, 420)
     };
+    const display=Object.fromEntries(Object.keys(defaultDisplay).map(key=>[key,value?.display?.[key]??'default']));
+    const valid=window.spicifyStudioPreferences.validate('studio-layout',{...layout,display});
+    return valid||{...layout,display:{...defaultDisplay}};
   }
   const desktopViewport = matchMedia('(min-width:951px)');
   const preferenceKey = () => desktopViewport.matches ? 'studio-layout' : 'studio-layout-mobile';
   const loadLayout = () => normalize(read(preferenceKey(), read('studio-layout', null)));
   let state = loadLayout();
   const profileLimit = 12;
-  const storedProfiles = read('studio-layout-profiles', []);
-  const profiles = Array.isArray(storedProfiles) ? storedProfiles
-    .filter(entry => typeof entry?.name === 'string' && entry.name.trim() && entry.name.length <= 40)
-    .slice(0, profileLimit).map(entry => ({name: entry.name, layout: normalize(entry.layout)})) : [];
+  function loadProfiles() {
+    const stored = read('studio-layout-profiles', []);
+    return Array.isArray(stored) ? stored
+      .filter(entry => typeof entry?.name === 'string' && entry.name.trim() && entry.name.length <= 40)
+      .slice(0, profileLimit).map(entry => ({name: entry.name, layout: normalize(entry.layout)})) : [];
+  }
+  let profiles = loadProfiles();
   const panel = element('details', 'studio-utility studio-layout', '');
   panel.append(element('summary', '', label('Disposition et accueil', 'Layout and home')));
   $('design-studio').append(panel);
+  window.spicifyOpenLayout=()=>{
+    if(!$('design-studio').open)$('open-studio').click();
+    panel.open=true;
+    panel.querySelector('summary').focus();
+    panel.scrollIntoView({block:'nearest'});
+  };
   const sizeFields = element('div', 'studio-fields', '');
   const desktopFields = element('div', 'studio-layout-desktop', '');
   const ranges = {};
+  const displayFields = element('div','studio-fields','');
+  const displayControls = {};
+  for(const [key,title,options] of [
+    ['density',label('Densité des titres','Track density'),['compact','spacious']],
+    ['player',label('Taille du lecteur','Player size'),['small','large']],
+    ['covers',label('Taille des pochettes','Cover size'),['small','large']]
+  ]){
+    const field=element('label','studio-field',title),select=element('select','','');
+    const captions={default:label('Par défaut','Default'),compact:label('Compacte','Compact'),
+      spacious:label('Aérée','Spacious'),small:label('Petite','Small'),large:label('Grande','Large')};
+    for(const id of ['default',...options])select.add(new Option(captions[id],id));
+    select.onchange=()=>change({display:{...state.display,[key]:select.value}});
+    field.append(select);displayFields.append(field);displayControls[key]=select;
+  }
   function change(patch) {
     state = normalize({...state, ...patch});
     save(preferenceKey(), state);
@@ -85,14 +118,24 @@
   preset.onchange = () => {
     if (!Object.hasOwn(presets, preset.value)) return;
     const [left, right] = presets[preset.value];
-    change({left, right});
+    change({left, right,display:displays[preset.value]||defaultDisplay});
   };
   const reset = element('button', '', label('Restaurer la disposition et l’accueil', 'Reset layout and home'));
   reset.type = 'button';
-  reset.onclick = () => change({left: 0, right: 0, order: ids, hidden: []});
+  reset.onclick = () => change({left: 0, right: 0, order: ids, hidden: [],display:defaultDisplay});
   const list = element('ul', 'studio-home-order', '');
   desktopFields.append(preset, sizeFields);
-  panel.append(desktopFields, list, reset);
+  panel.append(desktopFields, displayFields, list, reset);
+  window.spicifyStudioResize=(panelId,width)=>{
+    const key=panelId==='library'?'left':'right';
+    if(!desktopViewport.matches||!state[key])return false;
+    const max=key==='left'?380:420;
+    state[key]=Math.min(max,Math.round(width));
+    workspace.style.removeProperty('--'+panelId+'-size');
+    save(preferenceKey(),state);
+    apply();refresh();
+    return true;
+  };
   const profileTools = element('div', 'studio-toolbar', '');
   const profileSelect = element('select', '', '');
   profileSelect.setAttribute('aria-label', label('Profils de disposition', 'Layout profiles'));
@@ -147,6 +190,13 @@
   panel.append(profileTools, profileStatus);
   refreshProfiles();
   function apply() {
+    const root=document.documentElement;
+    for(const [key,value] of Object.entries(state.display)){
+      const attribute='studio'+key[0].toUpperCase()+key.slice(1);
+      if(value==='default')delete root.dataset[attribute];
+      else root.dataset[attribute]=value;
+    }
+    window.dispatchEvent(new Event('spicify:layout-changed'));
     for (const [property, value] of [['--studio-library-width', state.left], ['--studio-now-width', state.right]]) {
       if (value) workspace.style.setProperty(property, value + 'px');
       else workspace.style.removeProperty(property);
@@ -162,7 +212,9 @@
   function refresh(focus) {
     ranges.left.value = state.left || 220;
     ranges.right.value = state.right || 285;
-    preset.value = Object.keys(presets).find(key => presets[key][0] === state.left && presets[key][1] === state.right) || '';
+    for(const [key,select] of Object.entries(displayControls))select.value=state.display[key];
+    preset.value = Object.keys(presets).find(key => presets[key][0] === state.left && presets[key][1] === state.right &&
+      Object.entries(displays[key]||defaultDisplay).every(([field,value])=>state.display[field]===value)) || '';
     list.replaceChildren(...state.order.map((id, index) => {
       const title = blocks.get(id).title;
       const row = element('li', '', '');
@@ -206,5 +258,16 @@
     state = loadLayout();
     apply();
     refresh();
+  });
+  window.addEventListener('spicify:studio-sync', event => {
+    if (event.detail.includes('studio-layout-profiles')) {
+      profiles = loadProfiles();
+      refreshProfiles();
+    }
+    if (event.detail.includes(preferenceKey()) || event.detail.includes('studio-layout')) {
+      state = loadLayout();
+      apply();
+      refresh();
+    }
   });
 })();

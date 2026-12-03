@@ -85,6 +85,36 @@
     view=kind;groupSelection=group;search.value='';render();
     $('collection-title').focus({preventScroll:true});
   }
+  const pinnedKey='studio-pinned-groups';
+  const readPins=()=>window.spicifyStudioPreferences.validate(pinnedKey,read(pinnedKey,[]))||[];
+  function renderPinnedGroups(library){
+    const section=$('studio-pinned-groups');
+    const pins=readPins();
+    const indexes=new Map([...new Set(pins.map(pin=>pin.kind))].map(kind=>
+      [kind,new Map(groups(kind,library).map(group=>[group.id,group]))]));
+    const cards=[];
+    for(const pin of pins){
+      const group=indexes.get(pin.kind)?.get(pin.id);
+      if(!group)continue;
+      const card=element('button','music-card','');
+      card.type='button';
+      const artwork=group.tracks.find(track=>track.artwork)?.artwork;
+      if(artwork){
+        const cover=new Image();
+        cover.src=artwork;cover.alt='';cover.loading='lazy';
+        card.append(cover);
+      }
+      card.append(element('strong','',group.name));
+      card.onclick=()=>open(pin.kind,group);
+      cards.push(card);
+    }
+    section.hidden=!cards.length;
+    section.querySelector('.cards').replaceChildren(...cards);
+  }
+  window.spicifyPinnedGroups=renderPinnedGroups;
+  window.addEventListener('spicify:studio-sync',event=>{
+    if(event.detail.includes(pinnedKey))render();
+  });
   function links(container,track,kind){
     if(!container||!track)return;
     const list=entries(track,kind);
@@ -152,6 +182,22 @@
         notice(ids.length?ids.length+' titre(s) ajouté(s) à la file.':'Ces titres sont déjà dans la file.');
       })
     );
+    const pin=button('',()=>{
+      const pins=readPins();
+      const index=pins.findIndex(item=>item.kind===kind&&item.id===group.id);
+      if(index>=0)pins.splice(index,1);
+      else if(pins.length<24&&group.id.length<=240)pins.push({kind,id:group.id});
+      else{notice(t('Impossible d’épingler ce groupe.'));return;}
+      save(pinnedKey,pins);
+      setPinState();
+    });
+    function setPinState(){
+      const active=readPins().some(item=>item.kind===kind&&item.id===group.id);
+      pin.textContent=t(active?'Retirer de l’accueil':'Épingler à l’accueil');
+      pin.setAttribute('aria-pressed',String(active));
+    }
+    setPinState();
+    actions.append(pin);
     details.append(actions);box.append(details);
   }
   document.addEventListener('dragstart',event=>{
