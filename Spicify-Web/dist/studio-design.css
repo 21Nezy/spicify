@@ -1,0 +1,63 @@
+:root {
+  --studio-space-1:4px;
+  --studio-space-2:8px;
+  --studio-space-3:12px;
+  --studio-space-4:16px;
+  --studio-space-6:24px;
+  --studio-title-size:clamp(1.7rem,5vw,3.8rem);
+  --studio-motion:160ms;
+  font-variant-numeric:tabular-nums;
+}
+:root[data-studio-theme=active] {
+  --bg:var(--studio-bg)!important;
+  --panel:var(--studio-panel)!important;
+  --raised:var(--studio-raised)!important;
+  --ink:var(--studio-ink)!important;
+  --muted:var(--studio-muted)!important;
+  --accent:var(--studio-accent)!important;
+  color-scheme:var(--studio-scheme);
+  font-family:var(--studio-font);
+  font-size:var(--studio-scale);
+}
+:root[data-studio-theme=active] :is(.panel,dialog,.music-card,.track-row) {border-radius:var(--studio-radius);}
+:root[data-studio-theme=active] :is(.collection-head,.now) {background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 12%,var(--panel)),var(--panel) 70%);}
+:root[data-studio-theme=active] :is(.top,footer) {background:var(--bg);}
+.collection-head h1{font-size:var(--studio-title-size);line-height:1.04;letter-spacing:-.055em;font-weight:720}
+.favorite-button:is([aria-pressed=true],[aria-pressed=false]) {
+  display:inline-grid;place-items:center;min-width:28px;height:28px;border:1px solid currentColor;border-radius:50%;
+  font-size:16px;font-weight:760;line-height:1;transition:transform var(--studio-motion),background-color var(--studio-motion);
+}
+.favorite-button[aria-pressed=true]{color:var(--bg);background:var(--accent);border-color:var(--accent);}
+.favorite-button:not(:disabled):hover{transform:scale(1.07);}
+#lyrics-sidebar:not(:empty){
+  margin-block:var(--studio-space-4);padding:var(--studio-space-4);overflow:hidden;
+  border-radius:16px;background:linear-gradient(165deg,color-mix(in srgb,var(--album-color,var(--accent)) 27%,var(--panel)),var(--panel));
+}
+#lyrics-sidebar .lyrics-line{font-size:clamp(1rem,1.3vw,1.3rem);line-height:1.28;font-weight:700}
+#lyrics-sidebar .lyrics-line[aria-current=true]{color:var(--ink);text-shadow:0 1px 5px #0006}
+#connect-diagnostics-status{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;color:var(--muted)}
+.studio-design{width:min(760px,94vw);max-width:94vw;padding:clamp(14px,3vw,28px)}
+.studio-title,.studio-toolbar{display:flex;align-items:center;gap:var(--studio-space-2);flex-wrap:wrap;margin-bottom:var(--studio-space-3)}
+.studio-title{justify-content:space-between}
+.studio-title h2{font-size:clamp(1.35rem,4vw,2.1rem);letter-spacing:-.035em}
+.studio-grid{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:var(--studio-space-4);margin-bottom:var(--studio-space-4)}
+.studio-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--studio-space-3)}
+.studio-field{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;padding:8px;background:var(--raised);border-radius:10px;font-size:.86rem}
+.studio-field input[type=color]{width:34px;height:32px}
+.studio-field input[type=range]{width:50%;min-width:30px}
+.studio-field select{min-width:0;max-width:56%}
+.studio-toolbar :is(input,select){min-width:0;max-width:100%}
+.studio-preview{display:grid;align-content:center;justify-items:center;gap:8px;min-width:0;padding:16px;text-align:center;border-radius:var(--studio-radius,16px);background:var(--raised)}
+.studio-preview img{width:min(120px,70%);aspect-ratio:1;object-fit:cover;border-radius:10px}
+.studio-preview :is(strong,span){max-width:100%;overflow-wrap:anywhere}
+.studio-preview span,.studio-status{color:var(--muted)}
+@media(max-width:600px){.studio-grid{grid-template-columns:minmax(0,1fr)}.studio-preview{grid-template-columns:54px minmax(0,1fr);justify-items:start;text-align:left}.studio-preview img{width:48px;grid-row:span 3}.studio-preview p{margin:0}}
+@media(prefers-reduced-motion:reduce){.favorite-button:is([aria-pressed=true],[aria-pressed=false]){transition:none}}
+
+.studio-utility{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.studio-utility h3{margin:0 0 8px;font-size:1rem}
+.studio-utility button{margin:0 4px}
+#command-open,.top-actions > #settings{display:none}
+.top-search .studio-shortcut{position:absolute;inset:auto 10px auto auto;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--muted);background:var(--raised);font-size:.72rem;border-radius:4px;padding:2px 5px}
+.top-search:has(.studio-shortcut) input{padding-right:60px}
+@media(max-width:760px){.top-search .studio-shortcut{display:none}}

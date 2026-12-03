@@ -185,7 +185,7 @@ if (!Array.isArray(favoriteOrder)) favoriteOrder = [];
 function configureFavoriteButton(button, track) {
   const liked = Boolean(track && favorites.has(track.id));
   const label = liked ? t('Retirer des favoris') : t('Ajouter aux favoris');
-  button.textContent = liked ? '♥' : '♡';
+  button.textContent = liked ? '✓' : '+';
   button.title = label;
   button.setAttribute('aria-label',track ? label + ' : ' + track.title : label);
   button.setAttribute('aria-pressed',String(liked));
@@ -971,7 +971,7 @@ function stableNextTarget(){
   return target?null:target;
 }
 function transitionDuration(target){
-  if(!target||audioDirectMode())return 0;
+  if(!target||audioDirectMode()||window.spicifySleepAtTrackEnd?.())return 0;
   if(settings.albumNoCrossfade&&settings.crossfade){
     const from=deckTrack.get(audio),to=target.track;
     if(from?.album&&from.album===to.album&&
@@ -1392,7 +1392,7 @@ async function checkPrivateSession() {
       await refreshPublicCatalogue();
       window.spicifyCatalogueReady=true;
       if(window.spicifyDesktop)save('desktop-catalogue',catalogue);
-      $('app-version').textContent = 'Spicify V6.40 · '+(uiLanguage==='en'?'Public library':'Catalogue public');
+      $('app-version').textContent = 'Spicify 7.0 · '+(uiLanguage==='en'?'Public library':'Catalogue public');
       document.body.classList.add('public-catalogue','authenticated');
       save('offline-allowed',true);
       renderPlaylists();

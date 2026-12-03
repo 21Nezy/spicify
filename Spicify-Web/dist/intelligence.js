@@ -378,7 +378,13 @@
     return form;
   }
 
+  let customFrom=localDay(moveDay(new Date(),-29)),customThrough=localDay(new Date());
+  const insightChoices=[...periods,['last7',copy('7 derniers jours','Last 7 days')],['last30',copy('30 derniers jours','Last 30 days')],
+    ['last90',copy('90 derniers jours','Last 90 days')],['custom',copy('Dates personnalisées','Custom dates')]];
   function bounds(period, day) {
+    if(period==='custom')return {start:dateFrom(customFrom),end:moveDay(dateFrom(customThrough),1)};
+    const span={'last7':7,'last30':30,'last90':90}[period];
+    if(span)return {start:moveDay(day,1-span),end:moveDay(day,1)};
     let start=moveDay(day,0), end;
     if(period==='week'){
       start=moveDay(start,-(start.getDay()+6)%7);end=moveDay(start,7);
@@ -448,13 +454,28 @@
   }
   function toolbar(isWrapped, period, start) {
     const panel=element('div','intel-toolbar','');
-    const choices=select(isWrapped?periods.slice(2):periods,period);
+    const choices=select(isWrapped?periods.slice(2):insightChoices,period);
     choices.onchange=()=>{
       if(isWrapped)wrappedPeriod=choices.value;
       else insightPeriod=choices.value;
       slide=0;refresh();
     };
-    panel.append(field(copy('Période','Period'),choices),field(copy('Date','Date'),dateControl(period,start)));
+    panel.append(field(copy('Période','Period'),choices));
+    if(period==='custom'){
+      const from=element('input','',''),through=element('input','','');
+      from.type=through.type='date';from.value=customFrom;through.value=customThrough;
+      through.max=localDay(new Date());from.max=customThrough;through.min=customFrom;
+      const apply=()=>{
+        if(from.value&&through.value&&from.value<=through.value&&through.value<=localDay(new Date())){
+          const end=dateFrom(through.value);
+          // Keep the activity grid bounded for multi-year libraries.
+          customFrom=from.value<localDay(moveDay(end,-365))?localDay(moveDay(end,-365)):from.value;
+          customThrough=through.value;refresh();
+        }
+      };
+      from.onchange=through.onchange=apply;
+      panel.append(field(copy('Du','From'),from),field(copy('Au','Through'),through));
+    }else if(!period.startsWith('last'))panel.append(field(copy('Date','Date'),dateControl(period,start)));
     return panel;
   }
   function labelRange(range) {
@@ -519,7 +540,10 @@
     return section;
   }
   function trend(currentPeriod, data) {
-    const previousRange=bounds(insightPeriod,moveDay(currentPeriod.start,-1));
+    const endingKey=localDay(currentPeriod.end);
+    let span=0;
+    for(let day=currentPeriod.start;localDay(day)<endingKey;day=moveDay(day,1))span++;
+    const previousRange={end:currentPeriod.start,start:moveDay(currentPeriod.start,-span)};
     const previous=report(previousRange);
     const section=element('section','intel-chart','');
     section.append(element('h3','',copy('Évolution des écoutes','Listening trends')));
@@ -536,10 +560,12 @@
     return section;
   }
   function renderInsights() {
-    const range=bounds(insightPeriod,dateFrom(date)), data=report(range);
+    const range=bounds(insightPeriod,insightPeriod.startsWith('last')?new Date():dateFrom(date)), data=report(range);
     const summary=element('div','intel-summary','');
     summary.append(metric(copy('Temps d’écoute','Listening time'),duration(data.total)),
       metric(copy('Titres distincts','Unique tracks'),number.format(data.titles.size)),
+      metric(copy('Artistes distincts','Unique artists'),number.format(data.artists.size)),
+      metric(copy('Albums distincts','Unique albums'),number.format(data.albums.size)),
       metric(copy('Jours avec du temps écouté','Days with listening time'),number.format([...data.days.values()].filter(Boolean).length)));
     const rankings=element('div','intel-rankings','');
     rankings.append(displayRanking(copy('Titres','Tracks'),data.titles),displayRanking(copy('Artistes','Artists'),data.artists),

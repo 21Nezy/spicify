@@ -480,6 +480,52 @@
     if(stable(record).length<=1_400_000)save('connect-checkpoint',record);
     else save('connect-checkpoint',null);
   }
+  const diagnostic={latency:null,lastSync:null,reconnections:0,failures:0,lastCommand:null,networkTest:null};
+  let hadFailure=false;
+  const diagnosticsPanel=$('connect-diagnostics');
+  function diagnosticReport(){
+    return {protocol:1,connection:session?(online?'connected':'waiting'):'signed-out',
+      latencyMs:diagnostic.latency,lastSync:diagnostic.lastSync,reconnections:diagnostic.reconnections,
+      failures:diagnostic.failures,lastCommand:diagnostic.lastCommand,
+      deviceActive:Boolean(snapshot?.activeDevice),thisDeviceActive:Boolean(session&&snapshot?.activeDevice===session.deviceId),
+      queueLength:snapshot?.playback?.queue?.length??queue.length,transferPending:Boolean(snapshot?.transfer)};
+  }
+  function drawDiagnostics(){
+    if(!diagnosticsPanel.open)return;
+    const data=diagnosticReport();
+    const active=snapshot?.devices?.find(device=>device.id===snapshot.activeDevice);
+    $('connect-diagnostics-status').textContent=[
+      'État : '+(online?'connecté':'en attente'),
+      'Latence : '+(data.latencyMs===null?'—':data.latencyMs+' ms'),
+      'Appareil actif : '+(active?.name||'—'),
+      'Dernière synchronisation : '+(data.lastSync?new Date(data.lastSync).toLocaleTimeString(uiLanguage):'—'),
+      'File d’attente : '+data.queueLength+' titre(s)',
+      'Reconnexions : '+data.reconnections+' · Erreurs : '+data.failures,
+      'Dernière commande : '+(data.lastCommand||'—'),
+      'Transfert : '+(data.transferPending?'en attente':'aucun'),
+      'Protocole : '+data.protocol,
+      ...(diagnostic.networkTest?[diagnostic.networkTest]:[])
+    ].join('\n');
+  }
+  diagnosticsPanel.ontoggle=drawDiagnostics;
+  $('connect-diagnostics-test').onclick=async()=>{
+    const button=$('connect-diagnostics-test');
+    button.disabled=true;
+    const start=performance.now();
+    try{
+      const response=await fetch((session?.origin||'')+'/api/connect/status',{cache:'no-store',signal:AbortSignal.timeout(6000)});
+      const support=await response.json();
+      if(!response.ok||!support.enabled)throw Error();
+      diagnostic.networkTest='Serveur joignable · '+Math.round(performance.now()-start)+' ms';
+      schedule(0);
+    }catch{diagnostic.networkTest='Serveur indisponible.';}
+    finally{button.disabled=false;drawDiagnostics();}
+  };
+  $('connect-diagnostics-export').onclick=()=>{
+    const href=URL.createObjectURL(new Blob([JSON.stringify(diagnosticReport(),null,2)],{type:'application/json'}));
+    const a=element('a','','');a.href=href;a.download='spicify-connect-diagnostics.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(href),1500);
+  };
   async function poll(){
     if(!session||running)return;
     if(!document.body.classList.contains('authenticated')||!window.spicifyCatalogueReady){schedule(2000);return;}
@@ -496,9 +542,13 @@
       }
       if(batch)diff=batch.diff;
       else if(Object.keys(diff).length)batch={id:crypto.randomUUID(),diff,sent};
+      const started=performance.now();
       const result=await request('sync',{revision:baseline?Math.max(revision,revisionCache):-1,changes:diff,
         patchId:batch?.id,playback:playback(),acks:sentAcks},activeSession);
       if(session!==activeSession)return;
+      diagnostic.latency=Math.round(performance.now()-started);
+      diagnostic.lastSync=new Date().toISOString();
+      if(hadFailure){diagnostic.reconnections++;hadFailure=false;}
       if(!online&&lastMessage)desktop?.notify('connection',{title:'Connexion rétablie',body:'Spicify Connect est de nouveau en ligne.'});
       if(!online)lastMessage='';
       online=true;firstMerge=false;firstPreferences=false;batch=null;
@@ -518,6 +568,9 @@
       if(snapshot?.activeDevice&&result.activeDevice&&snapshot.activeDevice!==result.activeDevice)desktop?.notify('transfer',{title:'Lecture transférée',body:'L’appareil actif a changé.'});
       if(snapshot&&result.devices.some(device=>device.online&&!snapshot.devices.some(old=>old.id===device.id)))desktop?.notify('device',{title:'Nouvel appareil',body:'Un appareil a rejoint Spicify Connect.'});
       snapshot=result;
+      const command=result.commands.at(-1)?.kind;
+      if(command&&['play','pause','next','prev','seek','volume','queue','transfer','resume'].includes(command))diagnostic.lastCommand=command;
+      drawDiagnostics();
       if(result.activeDevice!==session.deviceId)hydratedActive=false;
       else if(!hydratedActive){
         hydratedActive=true;
@@ -535,7 +588,7 @@
     }catch(error){
       if(error.status===401){restoreLocal(error.message);return;}
       if(online)desktop?.notify('sync',{title:'Synchronisation interrompue',body:error.message});
-      online=false;lastMessage=error.message;showConnection();
+      online=false;hadFailure=true;diagnostic.failures++;lastMessage=error.message;showConnection();drawDiagnostics();
     }finally{
       running=false;
       schedule(session?(acks.size?100:online?(snapshot?.activeDevice===session.deviceId&&!audio.paused?2200:3200):6500):0);
