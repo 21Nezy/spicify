@@ -107,12 +107,45 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   return rows.reduce((total,row)=>total+(row.managed?row.size:0)+(row.coverSize||0),0);
  }
  function cleanText(value,max=200){return typeof value==='string'?value.trim().slice(0,max):'';}
+ function position(value){
+  if(value==null||value==='')return null;
+  const number=Number(value);
+  return Number.isInteger(number)&&number>0&&number<=9999?number:null;
+ }
+ function artistNames(value){
+  const names=Array.isArray(value)?value:typeof value==='string'?value.split(';'):[];
+  return [...new Set(names.slice(0,32).map(name=>cleanText(name)).filter(Boolean))];
+ }
+ function cleanLyrics(value){
+  if(typeof value!=='string')return '';
+  return value.trim().slice(0,32_000);
+ }
+ function importedLyrics(tags){
+  const timed=tags?.find(tag=>tag.timeStampFormat===2&&tag.syncText?.some(line=>Number.isFinite(line.timestamp)));
+  if(timed){
+   const lines=timed.syncText.slice(0,1000).filter(line=>Number.isFinite(line.timestamp)&&line.timestamp>=0&&typeof line.text==='string');
+   return cleanLyrics(lines.map(line=>{
+    const stamp=Math.floor(line.timestamp/10);
+    return '['+Math.floor(stamp/6000)+':'+String(Math.floor(stamp/100)%60).padStart(2,'0')+'.'+String(stamp%100).padStart(2,'0')+']'+line.text.replace(/[\r\n]+/g,' ');
+   }).join('\n'));
+  }
+  return cleanLyrics(tags?.find(tag=>typeof tag.text==='string')?.text);
+ }
  function validateEdits(input){
   const title=cleanText(input?.title);
   if(!title)throw fail(400,'Le titre est requis.');
   const year=input.year===''||input.year==null?null:Number(input.year);
   if(year!==null&&(!Number.isInteger(year)||year<1||year>9999))throw fail(400,'Année invalide.');
-  return {title,artist:cleanText(input.artist),album:cleanText(input.album),genre:cleanText(input.genre),year};
+  for(const name of ['trackNumber','discNumber']){
+   if(input[name]!=null&&input[name]!==''&&position(input[name])===null)throw fail(400,'Numéro de piste ou de disque invalide.');
+  }
+  const artist=cleanText(input.artist);
+  const fields={title,artist,album:cleanText(input.album),genre:cleanText(input.genre),year};
+  if(Object.hasOwn(input,'albumArtist'))fields.albumArtist=cleanText(input.albumArtist);
+  if(Object.hasOwn(input,'trackNumber'))fields.trackNumber=position(input.trackNumber);
+  if(Object.hasOwn(input,'discNumber'))fields.discNumber=position(input.discNumber);
+  if(Object.hasOwn(input,'guestArtists'))fields.guestArtists=artistNames(input.guestArtists).filter(name=>name!==artist);
+  return fields;
  }
  function photo(buffer){
   if(!Buffer.isBuffer(buffer)&&!ArrayBuffer.isView(buffer))return null;
@@ -144,6 +177,12 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    ...(row.fields||{}), mime:row.mime||base?.mime, genre:row.fields?.genre??row.genre??base?.genre??'',year:row.fields?.year??row.year??null,
    artwork:row.cover?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork?v='+row.cover:
     row.cover===null?null:base?.artwork?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork':null,
+   albumArtist:row.fields?.albumArtist??row.albumArtist??'',
+   trackNumber:Object.hasOwn(row.fields||{},'trackNumber')?row.fields.trackNumber:row.trackNumber??null,
+   discNumber:Object.hasOwn(row.fields||{},'discNumber')?row.fields.discNumber:row.discNumber??null,
+   guestArtists:row.fields?.guestArtists??row.guestArtists??[],isrc:row.isrc||null,
+   artists:[...new Set([row.fields?.artist??row.artist??base?.artist,...(row.fields?.guestArtists??row.guestArtists??[])].filter(Boolean))],
+   archivedAt:row.archivedAt||null,
    bpm:row.bpm??base?.bpm,musicalKey:row.musicalKey??base?.musical_key,managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived),deleting:Boolean(row.deleting) };
  }
  const duplicateHashes=new Map();
@@ -252,6 +291,10 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    const row={id,managed:true,published:!publicMode||publication!=='0',archived:false,digest,audio,cover,coverSize:picture?.data.length||0,
     coverMime:picture?.mime,filename,title:cleanText(common.title)||path.basename(filename,extension),artist:cleanText(common.artist||common.albumArtist)||'Artiste inconnu',
     album:cleanText(common.album),genre:cleanText(common.genres?.join(', ')),year:common.year||null,
+    albumArtist:cleanText(common.albumArtist),trackNumber:position(common.track?.no),discNumber:position(common.disk?.no),
+    guestArtists:artistNames(common.artists).filter(name=>name!==common.artist),
+    isrc:(common.isrc||[]).find(value=>typeof value==='string'&&/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/i.test(value))||null,
+    lyrics:importedLyrics(common.lyrics),
     bpm:Number.isFinite(common.bpm)&&common.bpm>0?common.bpm:null,musicalKey:cleanText(common.key,40)||null,
     mime:mimeFor(file),duration:format.duration,size,addedAt:new Date().toISOString(),
     technical:{format:format.container,codec:format.codec,bitrate:format.bitrate,sampleRate:format.sampleRate,
@@ -338,7 +381,8 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   }
   if(req.params.kind==='audio-info')return res.json({...row.technical,mime:row.mime,size:row.size,duration:row.duration,
     encoding:'original',qualities:row.technical?.lossless?['flac']:[]});
-  return res.json({lines:[]});
+  const lyrics=row.lyrics||'';
+  return res.json(/\[\d+:\d{2}/.test(lyrics)?{lrc:lyrics}:{lines:[],plainLyrics:lyrics});
  }
  function safe(handler){
   return (req,res,next)=>Promise.resolve(handler(req,res,next)).catch(error=>{
@@ -378,7 +422,54 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    if(publicMode)sessions.delete(adminToken(req).split('.')[1]);
    res.clearCookie('__Host-spicify-admin',{secure:true,httpOnly:true,sameSite:'strict',path:'/'});res.json({ok:true});
   });
-  router.get('/tracks',safe(async(req,res)=>res.json({tracks:await list(true),quota,used:usage(await records()),cloud})));
+  router.get('/tracks',safe(async(req,res)=>{
+   const stored=await records();
+   const managed=stored.filter(row=>row.managed);
+   const formats=Object.create(null);
+   for(const row of managed){
+    const type=row.mime||'inconnu';
+    formats[type]=(formats[type]||0)+(Number(row.size)||0);
+   }
+   const storage={audio:managed.length,covers:stored.filter(row=>row.cover).length,
+    archivedBytes:usage(stored.filter(row=>row.archived)),formats};
+   res.json({tracks:await list(true),quota,used:usage(stored),cloud,storage});
+  }));
+  router.get('/tracks/:id',safe(async(req,res)=>{
+   const row=await one(req.params.id);
+   if(!row&&!db.prepare('SELECT 1 FROM tracks WHERE id=?').get(req.params.id))throw fail(404,'Titre introuvable.');
+   res.json({lyrics:row?.lyrics||''});
+  }));
+  router.patch('/bulk',json,safe(async(req,res)=>{
+   if(!cloud)throw fail(403,'Les actions groupées sont réservées au catalogue cloud.');
+   const {ids,action,fields}=req.body||{};
+   if(!Array.isArray(ids)||ids.length===0||ids.length>100||ids.some(id=>typeof id!=='string'||id.length>120))
+    throw fail(400,'Sélectionne de 1 à 100 titres.');
+   if(!['archive','restore','publish','unpublish','metadata'].includes(action))throw fail(400,'Action inconnue.');
+   const edits=action==='metadata'?Object.fromEntries(Object.entries(fields||{}).filter(([name])=>['artist','album','genre','year','albumArtist'].includes(name))):null;
+   if(action==='metadata'&&!Object.keys(edits).length)throw fail(400,'Aucune métadonnée à modifier.');
+   const updated=await transaction(async client=>{
+    let count=0;
+    for(const id of new Set(ids)){
+     const existing=await one(id,client);
+     const base=existing?.managed?null:db.prepare('SELECT * FROM tracks WHERE id=?').get(id);
+     if(!existing&&!base)throw fail(404,'Un des titres a disparu du catalogue.');
+     const row=existing||{id};
+     if(row.deleting)throw fail(409,'Un titre sélectionné est en cours de suppression.');
+     if(action==='metadata')row.fields=validateEdits({...packed(row,base),...edits});
+     if(action==='archive'||action==='restore'){
+      row.archived=action==='archive';
+      row.archivedAt=row.archived?(row.archivedAt||new Date().toISOString()):null;
+     }
+     if(action==='publish'||action==='unpublish'){
+      if(row.archived)throw fail(409,'Restaure d’abord les titres archivés.');
+      row.published=action==='publish';
+     }
+     await write(row,client);count++;
+    }
+    return count;
+   });
+   res.json({updated});
+  }));
   router.post('/upload',safe(async(req,res)=>res.status(201).json(await upload(req))));
   router.patch('/tracks/:id',json,safe(async(req,res)=>{
    const id=req.params.id, input=req.body||{};
@@ -389,7 +480,11 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
     if(row.deleting)throw fail(409,'La suppression de ce titre doit être terminée.');
     if(input.fields)row.fields=validateEdits(input.fields);
     if(typeof input.published==='boolean')row.published=input.published;
-    if(typeof input.archived==='boolean')row.archived=input.archived;
+    if(typeof input.archived==='boolean'){
+     row.archived=input.archived;
+     row.archivedAt=row.archived?(row.archivedAt||new Date().toISOString()):null;
+    }
+    if(typeof input.lyrics==='string')row.lyrics=cleanLyrics(input.lyrics);
     const oldCover=row.cover;
     let newCover;
     if(typeof input.cover==='string'){
@@ -420,8 +515,9 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    await transaction(async client=>{
     const row=await one(id,client);
     if(!row?.deleting)return;
-    await removeObject('audio',row.audio);
-    if(row.cover)await removeObject('covers',row.cover);
+    const others=(await records(client)).filter(item=>item.id!==id);
+    if(!others.some(item=>item.managed&&item.audio===row.audio))await removeObject('audio',row.audio);
+    if(row.cover&&!others.some(item=>item.cover===row.cover))await removeObject('covers',row.cover);
     await client.query('DELETE FROM spicify_managed_library WHERE id=$1',[id]);
    });
    res.json({ok:true});

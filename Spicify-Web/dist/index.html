@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#121212"><meta name="description" content="Ton lecteur de musique, en ligne et hors ligne.">
   <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" type="image/png" href="./spicify-black-192.png"><link rel="apple-touch-icon" href="./spicify-black-180.png">
-  <link rel="stylesheet" href="./style.css?v=51"><script src="./language.js?v=7" defer></script><script src="./track-window.js?v=1" defer></script><script src="./ios-audio.js?v=1" defer></script><script src="./audio-recovery.js?v=640.1" defer></script><script src="./app.js?v=640.1" defer></script><script src="./playlist-tools.js?v=12" defer></script><script src="./mini-player.js?v=7" defer></script><script src="./playlist-import.js?v=4" defer></script><script src="./listening-recap.js?v=5" defer></script><script src="./sound-preferences.js?v=640.1" defer></script><script src="./lyrics.js?v=13" defer></script><link rel="stylesheet" href="./premium.css?v=2"><script src="./premium.js?v=publication.1" defer></script><link rel="stylesheet" href="./audio-settings.css?v=1"><script src="./audio-settings.js?v=640.1" defer></script><link rel="stylesheet" href="./experience.css?v=3"><script src="./command-center.js?v=3" defer></script><link rel="stylesheet" href="./audio-lab.css?v=1"><script src="./audio-lab.js?v=1" defer></script><link rel="stylesheet" href="./library-manager.css?v=1"><script src="./profile-backup.js?v=3" defer></script><script src="./playlist-studio.js?v=1" defer></script><script src="./library-manager.js?v=2" defer></script><link rel="stylesheet" href="./connect.css?v=650.1"><script src="./connect.js?v=650.1" defer></script><link rel="stylesheet" href="./intelligence.css?v=1"><script src="./intelligence.js?v=1" defer></script><link rel="stylesheet" href="./ultimate.css?v=1"><link rel="stylesheet" href="./desktop.css?v=1"><script src="./desktop.js?v=2" defer></script><link rel="stylesheet" href="./player.css?v=2"><script src="./player.js?v=4" defer></script><link rel="stylesheet" href="./mobile.css?v=1"><script src="./mobile.js?v=1" defer></script><script src="./audio-diagnostics.js?v=640.1" defer></script><title>Spicify</title>
+  <link rel="stylesheet" href="./style.css?v=51"><script src="./language.js?v=7" defer></script><script src="./track-window.js?v=1" defer></script><script src="./ios-audio.js?v=1" defer></script><script src="./audio-recovery.js?v=640.1" defer></script><script src="./app.js?v=640.1" defer></script><script src="./playlist-tools.js?v=12" defer></script><script src="./mini-player.js?v=7" defer></script><script src="./playlist-import.js?v=4" defer></script><script src="./listening-recap.js?v=5" defer></script><script src="./sound-preferences.js?v=640.1" defer></script><script src="./lyrics.js?v=660.1" defer></script><link rel="stylesheet" href="./premium.css?v=2"><script src="./premium.js?v=publication.1" defer></script><link rel="stylesheet" href="./audio-settings.css?v=1"><script src="./audio-settings.js?v=640.1" defer></script><link rel="stylesheet" href="./experience.css?v=3"><script src="./command-center.js?v=3" defer></script><link rel="stylesheet" href="./audio-lab.css?v=1"><script src="./audio-lab.js?v=1" defer></script><link rel="stylesheet" href="./library-manager.css?v=660.1"><script src="./profile-backup.js?v=3" defer></script><script src="./playlist-studio.js?v=1" defer></script><script src="./library-manager.js?v=660.1" defer></script><link rel="stylesheet" href="./connect.css?v=650.1"><script src="./connect.js?v=650.1" defer></script><link rel="stylesheet" href="./intelligence.css?v=1"><script src="./intelligence.js?v=1" defer></script><link rel="stylesheet" href="./ultimate.css?v=1"><link rel="stylesheet" href="./desktop.css?v=1"><script src="./desktop.js?v=2" defer></script><link rel="stylesheet" href="./player.css?v=2"><script src="./player.js?v=4" defer></script><link rel="stylesheet" href="./mobile.css?v=1"><script src="./mobile.js?v=1" defer></script><script src="./audio-diagnostics.js?v=640.1" defer></script><title>Spicify</title>
 </head>
 <body>
 <header class="top">
@@ -325,32 +325,78 @@
   </div>
 </dialog>
 <dialog id="library-manager" aria-labelledby="library-manager-title">
-  <div class="install-heading"><h2 id="library-manager-title">Gestionnaire de bibliothèque</h2><form method="dialog"><button aria-label="Fermer">×</button></form></div>
+  <div class="install-heading"><h2 id="library-manager-title">Bibliothèque Pro</h2><form method="dialog"><button aria-label="Fermer">×</button></form></div>
   <p id="library-manager-status" role="status"></p>
   <form id="library-login" hidden>
     <label>Mot de passe administrateur <input id="library-password" type="password" maxlength="1024" autocomplete="current-password" required></label>
     <button type="submit">Connexion</button>
   </form>
   <div id="library-manager-body" hidden>
+    <nav id="library-tabs" aria-label="Gestion de la bibliothèque"></nav>
+    <section id="library-overview" data-library-section="overview"></section>
+    <section data-library-section="settings" hidden>
     <div class="library-manager-controls"><button id="library-logout" type="button" hidden>Déconnexion</button>
       <button id="personal-backup" type="button">Sauvegarder mon profil</button><label class="library-file-action">Restaurer mon profil<input id="personal-restore" class="visually-hidden" type="file" accept=".json,application/json"></label>
       <button id="metadata-backup" type="button">Exporter les métadonnées</button><label class="library-file-action">Restaurer les métadonnées<input id="metadata-restore" class="visually-hidden" type="file" accept=".json,application/json"></label>
     </div>
-    <p id="library-quota"></p>
+    </section><section id="library-storage" data-library-section="storage" hidden>
+    <h3>Stockage</h3><p id="library-quota"></p><div id="library-storage-details"></div>
+    </section><section data-library-section="import" hidden>
+    <h3>Importer des morceaux</h3>
     <label id="library-publication-setting" hidden><input id="library-auto-publish" type="checkbox" checked> Publication automatique</label>
     <label id="library-drop" for="library-files">Dépose tes fichiers audio ici ou choisis des fichiers <input id="library-files" class="visually-hidden" type="file" accept="audio/*,.mp3,.flac,.wav,.aiff,.m4a,.aac,.wma,.ogg,.opus" multiple></label>
+    <label id="library-folder-label" class="library-file-action" hidden>Choisir un dossier
+      <input id="library-folder" type="file" class="visually-hidden" webkitdirectory multiple>
+    </label>
+    <div class="library-manager-controls">
+      <button id="library-pause" type="button" disabled>Suspendre la file</button>
+      <button id="library-cancel" type="button" disabled>Annuler les transferts</button>
+      <button id="library-retry" type="button" disabled>Relancer les échecs</button>
+    </div>
     <progress id="library-progress" aria-label="Progression des imports" value="0" max="1" hidden></progress><ul id="library-import-results"></ul>
+    </section><section data-library-section="catalogue" hidden>
+    <h3 id="library-list-heading">Catalogue</h3>
     <div class="library-manager-controls"><input id="library-filter" type="search" autocomplete="off" placeholder="Titre, artiste, album ou genre" aria-label="Rechercher dans la bibliothèque">
       <select id="library-visibility" aria-label="Filtrer par visibilité"><option value="active">Titres actifs</option><option value="private">Privés</option><option value="published">Publiés</option><option value="archived">Archives</option></select>
     </div>
+    <div class="library-manager-controls">
+      <select id="library-format" aria-label="Format audio"><option value="">Tous les formats</option></select>
+      <select id="library-missing" aria-label="Métadonnées manquantes"><option value="">Toutes les métadonnées</option><option value="cover">Sans pochette</option><option value="album">Sans album</option><option value="year">Sans année</option><option value="similar">Correspondances à vérifier</option></select>
+      <select id="library-sort" aria-label="Trier le catalogue"><option value="title">Titre</option><option value="artist">Artiste</option><option value="album">Album</option><option value="added">Imports récents</option><option value="size">Plus volumineux</option></select>
+    </div>
+    <div id="library-bulk" class="library-manager-controls" hidden>
+      <button id="library-pick-page" type="button">Sélectionner la page</button>
+      <button id="library-clear-selection" type="button">Tout désélectionner</button>
+      <select id="library-bulk-action" aria-label="Action groupée"><option value="">Choisir une action</option><option value="metadata">Modifier les métadonnées</option><option value="publish">Publier</option><option value="unpublish">Dépublier</option><option value="archive">Mettre à la corbeille</option><option value="restore">Restaurer</option></select>
+      <select id="library-bulk-field" aria-label="Métadonnée à modifier" hidden><option value="genre">Genre</option><option value="album">Album</option><option value="albumArtist">Artiste d’album</option><option value="artist">Artiste</option><option value="year">Année</option></select>
+      <input id="library-bulk-value" aria-label="Nouvelle valeur" maxlength="200" hidden>
+      <button id="library-bulk-apply" type="button" disabled>Appliquer</button>
+      <span id="library-selection-count" role="status"></span>
+    </div>
     <div id="library-manager-list"></div>
+    <div class="library-manager-controls"><button id="library-page-prev" type="button">Précédent</button><span id="library-page-status" role="status"></span><button id="library-page-next" type="button">Suivant</button></div>
+    </section><section id="library-groups" data-library-section="groups" hidden></section>
   </div>
+</dialog>
+<dialog id="library-delete-confirm" aria-labelledby="library-delete-title">
+  <h2 id="library-delete-title">Suppression définitive</h2>
+  <form id="library-delete-form">
+    <p id="library-delete-instruction"></p>
+    <label>Recopie le titre <input id="library-delete-answer" autocomplete="off" required maxlength="250"></label>
+    <p id="library-delete-result" role="status"></p><button>Supprimer le fichier</button>
+  </form>
+  <form method="dialog"><button>Annuler</button></form>
 </dialog>
 <dialog id="library-edit" aria-labelledby="library-edit-title">
   <div class="install-heading"><h2 id="library-edit-title">Modifier un titre</h2><form method="dialog"><button aria-label="Fermer">×</button></form></div>
   <form id="library-edit-form">
     <label>Titre <input name="title" maxlength="200" required></label><label>Artiste <input name="artist" maxlength="200"></label>
     <label>Album <input name="album" maxlength="200"></label><label>Genre <input name="genre" maxlength="200"></label><label>Année <input name="year" type="number" min="1" max="9999"></label>
+    <label>Artiste d’album <input name="albumArtist" maxlength="200"></label>
+    <label>Artistes invités (séparés par « ; ») <input name="guestArtists" maxlength="1000"></label>
+    <label>Piste <input name="trackNumber" type="number" min="1" max="9999"></label>
+    <label>Disque <input name="discNumber" type="number" min="1" max="9999"></label>
+    <label>Paroles <textarea name="lyrics" maxlength="32000" rows="4" placeholder="Paroles ou texte LRC"></textarea></label>
     <label>Pochette JPEG ou PNG <input id="library-cover-upload" type="file" accept="image/jpeg,image/png"></label>
     <label><input id="library-remove-cover" type="checkbox"> Retirer la pochette</label>
     <p id="library-edit-feedback" role="status"></p><button type="submit">Enregistrer</button>

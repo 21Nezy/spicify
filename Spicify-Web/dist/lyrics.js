@@ -290,6 +290,7 @@
     display([],track?t('Recherche des paroles…'):'');
     if(!track){dialog.close();return;}
     const id=trackKey();
+    let embeddedPlain;
     try{
       const imported=await storage('readonly',store=>store.get(id),'lyrics').catch(()=>null);
       if(ticket!==version)return;
@@ -300,6 +301,7 @@
           const data=await response.json();
           if(ticket!==version)return;
           const items=data.lrc?parseLrc(data.lrc):sanitize(data.lines);
+          if(typeof data.plainLyrics==='string')embeddedPlain=data.plainLyrics;
           if(items.some(line=>line.text.trim())){display(items);return;}
         }
       }
@@ -310,6 +312,7 @@
       if(ticket!==version)return;
       if(result.lines?.some(line=>line.text.trim()))display(result.lines,sourceLabel);
       else if(result.instrumental)display([],language('Titre instrumental','Instrumental track')+' · LRCLIB');
+      else if(embeddedPlain)display([],language('Paroles intégrées non synchronisées','Unsynced embedded lyrics'),embeddedPlain);
       else if(result.plain)display([],language('Paroles non synchronisées','Unsynced lyrics')+' · LRCLIB',result.plain);
       else display([],t('Paroles synchronisées introuvables.'));
     }catch{if(ticket===version)display([],t('LRCLIB est indisponible.'));}

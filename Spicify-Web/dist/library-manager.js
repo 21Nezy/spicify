@@ -3,7 +3,9 @@
   const status=$('library-manager-status'), progress=$('library-progress'), drop=$('library-drop');
   const visibility=$('library-visibility'), filter=$('library-filter'), list=$('library-manager-list');
   const edit=$('library-edit-form');
-  let rows=[], cloud=false, selected, running=false;
+  let rows=[], cloud=false, selected, page=0, shown=[], revision=0;
+  const marked=new Set();
+  const pageSize=48;
   const publication=$('library-auto-publish');
   publication.checked=read('library-auto-publish',true)!==false;
   publication.onchange=()=>save('library-auto-publish',publication.checked);
@@ -13,6 +15,26 @@
     const result=await response.json().catch(()=>({}));
     if(!response.ok)throw Error(result.error||'Le gestionnaire est indisponible.');
     return result;
+  }
+  let activeSection='overview',groupKey='artist';
+  const tabs=[['overview','Vue d’ensemble'],['import','Importation'],['catalogue','Catalogue'],['artist','Artistes'],['album','Albums'],['genre','Genres'],['duplicates','Doublons'],['storage','Stockage'],['trash','Corbeille'],['settings','Paramètres']];
+  const groupTypes=new Set(['artist','album','genre']);
+  function activate(key){
+    activeSection=key;
+    const section=groupTypes.has(key)?'groups':['trash','duplicates'].includes(key)?'catalogue':key;
+    for(const item of body.querySelectorAll('[data-library-section]'))item.hidden=item.dataset.librarySection!==section;
+    for(const option of $('library-tabs').children)option.setAttribute('aria-pressed',String(option.dataset.section===key));
+    if(section==='groups'){groupKey=key;drawGroups();}
+    if(section==='catalogue'){
+      page=0;
+      visibility.value=key==='trash'?'archived':'active';
+      $('library-missing').value=key==='duplicates'?'similar':'';
+      $('library-list-heading').textContent=key==='trash'?'Corbeille':key==='duplicates'?'Correspondances à vérifier':'Catalogue';
+      drawRows();
+    }
+  }
+  for(const [key,label] of tabs){
+    const option=button(label,()=>activate(key));option.dataset.section=key;$('library-tabs').append(option);
   }
   async function open(){
     if(!panel.open)panel.showModal();
@@ -26,6 +48,7 @@
     }catch(error){status.textContent=error.message;}
   }
   $('manage-library').onclick=open;
+  if(new URLSearchParams(location.search).get('admin')==='library')void open();
   login.onsubmit=async event=>{
     event.preventDefault();
     const input=$('library-password');
@@ -39,11 +62,22 @@
   };
   async function refresh(reloadCatalogue=false){
     const data=await admin('/tracks');
-    rows=data.tracks;
+    rows=data.tracks;revision++;
+    const present=new Set(rows.filter(row=>!row.deleting).map(row=>row.id));
+    for(const id of marked)if(!present.has(id))marked.delete(id);
     cloud=data.cloud;
     body.hidden=false;login.hidden=true;$('library-logout').hidden=!cloud;
     $('library-publication-setting').hidden=!cloud;
     status.textContent='';
+    $('library-bulk').hidden=!cloud;
+    const formats=[...new Set(rows.map(track=>track.mime).filter(Boolean))].sort();
+    const format=$('library-format');
+    const choice=format.value;
+    format.replaceChildren(new Option('Tous les formats',''),...formats.map(type=>new Option(type,type)));
+    if(formats.includes(choice))format.value=choice;
+    showOverview(data);
+    if(groupTypes.has(activeSection))drawGroups();
+    else if(activeSection!=='catalogue'&&activeSection!=='trash'&&activeSection!=='duplicates')activate(activeSection);
     const bytes=n=>(n/1e9).toLocaleString(uiLanguage,{maximumFractionDigits:2})+' Go';
     $('library-quota').textContent=bytes(data.used)+' / '+bytes(data.quota)+' importés. '+(cloud?
       'Budget interne Spicify. Le tableau R2 indique aussi les opérations et les frais éventuels.':'Stockage local sur ce PC.');
@@ -57,20 +91,87 @@
   function button(text,run){
     const node=element('button','',text);node.type='button';node.onclick=run;return node;
   }
+  function showOverview(data){
+    const overview=$('library-overview'),report=$('library-storage-details');
+    const published=rows.filter(row=>row.published&&!row.archived).length;
+    const archived=rows.filter(row=>row.archived).length;
+    overview.replaceChildren();
+    for(const [label,value] of [['Titres indexés',rows.length],['Publiés',published],['Privés',rows.length-published-archived],['En corbeille',archived]]){
+      const metric=element('section','library-metric','');
+      metric.append(element('strong','',String(value)),element('span','',label));overview.append(metric);
+    }
+    const stats=data.storage||{};
+    report.replaceChildren(
+      element('p','','Fichiers audio gérés : '+(stats.audio||0)+' · Pochettes : '+(stats.covers||0)),
+      element('p','','Espace restant selon le quota : '+bytes(Math.max(0,data.quota-data.used))),
+      element('p','','Espace occupé par la corbeille : '+bytes(stats.archivedBytes||0))
+    );
+    for(const [type,size] of Object.entries(stats.formats||{}))report.append(element('p','',type+' · '+bytes(size)));
+  }
+  function drawGroups(){
+    const container=$('library-groups'),groups=new Map();
+    for(const row of rows){
+      if(row.archived)continue;
+      const name=row[groupKey];
+      if(!name)continue;
+      groups.set(name,(groups.get(name)||0)+1);
+    }
+    const heading=element('h3','',tabs.find(([key])=>key===groupKey)[1]);
+    const links=[...groups].sort(([a],[b])=>a.localeCompare(b,uiLanguage)).slice(0,200).map(([name,count])=>
+      button(name+' · '+count,()=>{activate('catalogue');filter.value=name;drawRows();}));
+    container.replaceChildren(heading,...links);
+    if(!links.length)container.append(element('p','','Aucune métadonnée disponible.'));
+  }
+  let similarityRevision=-1,similar=new Set(),searchIndex=new Map();
+  function indexRows(){
+    if(similarityRevision===revision)return;
+    similarityRevision=revision;similar=new Set();searchIndex=new Map();
+    const groups=new Map();
+    for(const row of rows){
+      searchIndex.set(row.id,normalize([row.title,row.artist,row.album,row.genre,row.year,row.isrc,...(row.guestArtists||[])].filter(Boolean).join(' ')));
+      if(row.archived||!row.title||!row.artist||!row.duration)continue;
+      const key=normalize(row.title)+'|'+normalize(row.artist);
+      const group=groups.get(key)||[];
+      for(const previous of group)if(Math.abs(previous.duration-row.duration)<=2){similar.add(previous.id);similar.add(row.id);}
+      group.push(row);groups.set(key,group);
+    }
+  }
   function drawRows(){
+    indexRows();
     const terms=normalize(filter.value.trim()).split(/\s+/).filter(Boolean);
     const mode=visibility.value;
     const matches=rows.filter(row=>{
       if(mode==='archived'?!row.archived:row.archived)return false;
       if(mode==='private'&&row.published||mode==='published'&&!row.published)return false;
-      const key=normalize([row.title,row.artist,row.album,row.genre,row.year].filter(Boolean).join(' '));
-      return terms.every(term=>key.includes(term));
+      const format=$('library-format').value;
+      if(format&&row.mime!==format)return false;
+      const missing=$('library-missing').value;
+      if(missing==='cover'&&row.artwork||missing==='album'&&row.album||missing==='year'&&row.year||missing==='similar'&&!similar.has(row.id))return false;
+      return terms.every(term=>searchIndex.get(row.id).includes(term));
     });
-    const output=matches.slice(0,200).map(track=>{
+    const sort=$('library-sort').value;
+    matches.sort((a,b)=>sort==='size'?(b.size||0)-(a.size||0):sort==='added'?String(b.addedAt||'').localeCompare(String(a.addedAt||'')):String(a[sort]||'').localeCompare(String(b[sort]||''),uiLanguage));
+    const maxPage=Math.max(0,Math.ceil(matches.length/pageSize)-1);
+    page=Math.min(page,maxPage);
+    shown=matches.slice(page*pageSize,(page+1)*pageSize);
+    $('library-page-prev').disabled=page===0;
+    $('library-page-next').disabled=page===maxPage;
+    $('library-page-status').textContent='Page '+(page+1)+' / '+(maxPage+1)+' · '+matches.length+' titre(s)';
+    const output=shown.map(track=>{
       const row=element('div','managed-track','');
+      if(cloud&&!track.deleting){
+        const select=element('input','','');select.type='checkbox';select.checked=marked.has(track.id);
+        select.setAttribute('aria-label','Sélectionner '+track.title);
+        select.onchange=()=>{
+          if(select.checked&&marked.size>=100){select.checked=false;notice('Sélection limitée à 100 titres.');return;}
+          if(select.checked)marked.add(track.id);else marked.delete(track.id);
+          syncSelection();
+        };
+        row.append(select);
+      }
       if(track.artwork){const img=element('img','','');img.src=track.artwork;img.alt='';img.loading='lazy';row.append(img);}
       const copy=element('div','managed-copy','');
-      copy.append(element('strong','track-title',track.title),element('span','track-meta',[track.artist,track.album,track.genre,track.year].filter(Boolean).join(' · ')));
+      copy.append(element('strong','track-title',track.title),element('span','track-meta',[track.artist,track.album,track.genre,track.year,track.archivedAt&&new Date(track.archivedAt).toLocaleDateString(uiLanguage)].filter(Boolean).join(' · ')));
       row.append(copy);
       const actions=element('div','library-manager-controls','');
       if(!track.deleting)actions.append(button('Modifier',()=>editTrack(track)));
@@ -87,21 +188,75 @@
     });
     list.replaceChildren(...output);
     if(!output.length)list.append(element('p','empty','Aucun titre dans cette vue.'));
-    if(matches.length>200)list.append(element('p','empty','Affichage des 200 premiers titres. Affine ta recherche pour voir les autres.'));
+    syncSelection();
   }
-  filter.oninput=drawRows;visibility.onchange=drawRows;
+  function syncSelection(){
+    $('library-selection-count').textContent=marked.size+' sélectionné(s)';
+    const action=$('library-bulk-action').value;
+    $('library-bulk-field').hidden=$('library-bulk-value').hidden=action!=='metadata';
+    $('library-bulk-apply').disabled=!marked.size||!action;
+  }
+  const rerender=()=>{page=0;drawRows();};
+  filter.oninput=rerender;visibility.onchange=rerender;
+  for(const id of ['library-sort','library-format','library-missing'])$(id).onchange=rerender;
+  $('library-page-prev').onclick=()=>{page--;drawRows();};
+  $('library-page-next').onclick=()=>{page++;drawRows();};
+  $('library-bulk-action').onchange=syncSelection;
+  $('library-pick-page').onclick=()=>{for(const row of shown)if(!row.deleting&&marked.size<100)marked.add(row.id);drawRows();};
+  $('library-clear-selection').onclick=()=>{marked.clear();drawRows();};
+  $('library-bulk-apply').onclick=async()=>{
+    const chooser=$('library-bulk-action');
+    const action=chooser.value;
+    const ids=[...marked];
+    if(!action||!ids.length)return;
+    const fields=action==='metadata'?{[$('library-bulk-field').value]:$('library-bulk-value').value}:undefined;
+    const preview=chooser.selectedOptions[0].textContent+(fields?' · nouvelle valeur : '+Object.values(fields)[0]:'');
+    if(!confirm(preview+' · '+ids.length+' titre(s). Confirmer ?'))return;
+    $('library-bulk-apply').disabled=true;
+    try{
+      const result=await admin('/bulk',{method:'PATCH',body:JSON.stringify({ids,action,fields})});
+      marked.clear();await refresh(true);status.textContent=result.updated+' titre(s) modifié(s).';
+    }catch(error){showError(error);}
+    finally{syncSelection();}
+  };
   async function mutate(id,fields){
     try{await admin('/tracks/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify(fields)}); await refresh(true);}
     catch(error){showError(error);}
   }
-  async function remove(track){
-    if(!confirm('Supprimer définitivement « '+track.title+' » et ses fichiers du stockage cloud ?'))return;
-    try{await admin('/tracks/'+encodeURIComponent(track.id),{method:'DELETE'});await refresh(true);}
-    catch(error){await refresh().catch(()=>{});showError(error);}
+  let deleting;
+  function remove(track){
+    deleting=track;
+    $('library-delete-instruction').textContent='Pour effacer définitivement le fichier cloud, recopie « '+track.title+' ».';
+    $('library-delete-answer').value='';
+    $('library-delete-result').textContent='';
+    $('library-delete-confirm').showModal();
   }
-  function editTrack(track){
+  $('library-delete-form').onsubmit=async event=>{
+    event.preventDefault();
+    const track=deleting,submit=event.submitter;
+    if(!track||$('library-delete-answer').value.trim()!==track.title){
+      $('library-delete-result').textContent='Le titre saisi ne correspond pas.';return;
+    }
+    submit.disabled=true;
+    try{
+      await admin('/tracks/'+encodeURIComponent(track.id),{method:'DELETE'});
+      $('library-delete-confirm').close();
+      await refresh(true);
+    }catch(error){await refresh().catch(()=>{});$('library-delete-result').textContent=error.message;showError(error);}
+    finally{submit.disabled=false;}
+  };
+  async function editTrack(track){
     selected=track;
-    for(const key of ['title','artist','album','genre','year'])edit.elements[key].value=track[key]??'';
+    for(const key of ['title','artist','album','genre','year','albumArtist','trackNumber','discNumber'])edit.elements[key].value=track[key]??'';
+    edit.elements.guestArtists.value=(track.guestArtists||[]).join('; ');
+    edit.elements.lyrics.value='';
+    edit.elements.lyrics.disabled=true;
+    try{
+      const details=await admin('/tracks/'+encodeURIComponent(track.id));
+      if(selected!==track)return;
+      edit.elements.lyrics.value=details.lyrics||'';
+      edit.elements.lyrics.disabled=false;
+    }catch(error){showError(error);}
     $('library-cover-upload').value='';$('library-remove-cover').checked=false;
     $('library-edit-feedback').textContent='';
     editor.showModal();
@@ -119,7 +274,8 @@
     if(submit)submit.disabled=true;
     try{
       const fields=Object.fromEntries(new FormData(edit));
-      const data={fields};
+      const {lyrics,...tags}=fields;
+      const data={fields:tags,lyrics};
       const cover=$('library-cover-upload').files[0];
       if(cover)data.cover=await readPicture(cover);
       else if($('library-remove-cover').checked)data.cover=null;
@@ -128,69 +284,126 @@
     }catch(error){$('library-edit-feedback').textContent=error.message;}
     finally{if(submit)submit.disabled=false;}
   };
-  function transfer(file,autoPublish,report){
+  const pauseButton=$('library-pause'),cancelButton=$('library-cancel'),retryButton=$('library-retry');
+  let batch;
+  const bytes=value=>new Intl.NumberFormat(uiLanguage,{maximumFractionDigits:1}).format(value>=1048576?value/1048576:value/1024)+(value>=1048576?' Mio':' Kio');
+  function transfer(item,autoPublish,report){
     return new Promise((resolve,reject)=>{
-      const xhr=new XMLHttpRequest();
+      const xhr=item.xhr=new XMLHttpRequest();
       xhr.open('POST','/api/admin/library/upload');
       xhr.setRequestHeader('x-spicify-local','1');xhr.setRequestHeader('x-spicify-library','1');
-      xhr.setRequestHeader('x-spicify-filename',encodeURIComponent(file.name));
+      xhr.setRequestHeader('x-spicify-filename',encodeURIComponent(item.file.name));
       xhr.setRequestHeader('x-spicify-auto-publish',autoPublish?'1':'0');
       xhr.setRequestHeader('Content-Type','application/octet-stream');
       xhr.timeout=240000;
-      xhr.upload.onprogress=event=>{if(event.lengthComputable)report(event.loaded/event.total);};
-      xhr.onerror=xhr.ontimeout=()=>reject(Error('Transfert interrompu.'));
+      const start=performance.now();
+      xhr.upload.onprogress=event=>{
+        if(!event.lengthComputable)return;
+        const seconds=Math.max(.15,(performance.now()-start)/1000);
+        const speed=event.loaded/seconds;
+        const remaining=speed>0?Math.ceil((event.total-event.loaded)/speed):0;
+        report(Math.min(.97,event.loaded/event.total*.97),bytes(speed)+'/s · ~'+remaining+' s');
+      };
+      xhr.upload.onload=()=>{item.phase='committing';report(.98,'Vérification et publication');syncUploadButtons();};
+      xhr.onabort=()=>reject(Object.assign(Error('Import annulé.'),{cancelled:true}));
+      xhr.onerror=xhr.ontimeout=()=>reject(Error('Transfert interrompu. Consulte le catalogue avant de relancer.'));
       xhr.onload=()=>{
         let data;
         try{data=JSON.parse(xhr.responseText);}catch{}
-        if(xhr.status>=200&&xhr.status<300)resolve(data);
+        if(xhr.status>=200&&xhr.status<300&&data?.id)resolve(data);
         else reject(Error(data?.error||'Import impossible.'));
       };
-      xhr.send(file);
+      xhr.send(item.file);
     });
   }
-  async function importFiles(files){
-    if(running||!files.length)return;
-    running=true;progress.hidden=false;progress.max=files.length;progress.value=0;
-    const messages=$('library-import-results');
-    const items=files.map(file=>({file,line:element('li','',file.name+' · En attente'),amount:0}));
-    messages.replaceChildren(...items.map(item=>item.line));
-    const autoPublish=publication.checked;
-    publication.disabled=$('library-files').disabled=true;
-    let next=0,added=0,published=0;
-    async function worker(){
-      while(next<items.length){
-        const item=items[next++];
-        const report=amount=>{
-          progress.value+=amount-item.amount;
-          item.amount=amount;
-        };
-        try{
-          const track=await transfer(item.file,autoPublish,report);
-          const isPublished=cloud&&track.published===true;
-          added++;
-          if(isPublished){
-            published++;
-            updatePublicCatalogueTrack(track);
-          }
-          item.line.textContent=item.file.name+' · '+(isPublished?'Importé et publié':cloud?'Importé en privé':'Importé');
-        }catch(error){item.line.textContent=item.file.name+' · '+error.message;}
-        report(1);
-      }
-    }
-    try{
-      await Promise.all(Array.from({length:Math.min(items.length,3)},worker));
-      const summary=added+' / '+items.length+' importés'+(cloud?' · '+published+' publiés':'');
-      try{await refresh(true);status.textContent=summary;}
-      catch(error){status.textContent=summary+' · Actualisation indisponible : '+error.message;}
-    }finally{
-      running=false;progress.hidden=true;publication.disabled=$('library-files').disabled=false;
-      $('library-files').value='';
+  function syncUploadButtons(){
+    const items=batch?.items||[];
+    const busy=batch&&!batch.done&&!batch.finishing;
+    pauseButton.disabled=!busy||!items.some(item=>item.phase==='waiting');
+    pauseButton.textContent=batch?.paused?'Reprendre la file':'Suspendre la file';
+    cancelButton.disabled=!busy||!items.some(item=>['waiting','sending'].includes(item.phase));
+    retryButton.disabled=!batch?.done||!items.some(item=>['failed','cancelled'].includes(item.phase));
+    $('library-logout').disabled=Boolean(batch&&!batch.done);
+  }
+  function reportItem(item,amount,label){
+    progress.value+=amount-item.amount;item.amount=amount;item.state.textContent=label;
+  }
+  async function finishBatch(current){
+    current.finishing=true;syncUploadButtons();
+    const imported=current.items.filter(item=>item.phase==='done');
+    const countPublished=imported.filter(item=>item.published).length;
+    const summary=imported.length+' / '+current.items.length+' importés'+(cloud?' · '+countPublished+' publiés':'');
+    try{await refresh(true);status.textContent=summary;}
+    catch(error){status.textContent=summary+' · Actualisation indisponible : '+error.message;}
+    finally{
+      current.done=true;current.finishing=false;
+      publication.disabled=$('library-files').disabled=$('library-folder').disabled=false;
+      $('library-files').value=$('library-folder').value='';
+      syncUploadButtons();
     }
   }
-  $('library-files').onchange=event=>importFiles([...event.currentTarget.files]);
+  async function uploadItem(current,item){
+    item.phase='sending';current.active++;
+    try{
+      const track=await transfer(item,current.autoPublish,(amount,label)=>reportItem(item,amount,label));
+      item.phase='done';item.published=cloud&&track.published===true;
+      reportItem(item,1,item.published?'Importé et publié':cloud?'Importé en privé':'Importé');
+      if(item.published)updatePublicCatalogueTrack(track);
+    }catch(error){
+      if(item.phase!=='done'){
+        item.phase=error.cancelled?'cancelled':'failed';reportItem(item,1,error.message);
+      }
+    }finally{
+      item.xhr=null;current.active--;pump(current);
+    }
+  }
+  function pump(current){
+    if(current!==batch||current.done||current.finishing)return;
+    const waiting=current.items.filter(item=>item.phase==='waiting');
+    if(!current.paused){
+      for(const item of waiting.slice(0,Math.max(0,3-current.active)))void uploadItem(current,item);
+    }
+    if(!current.active&&!current.items.some(item=>item.phase==='waiting'))void finishBatch(current);
+    syncUploadButtons();
+  }
+  function importFiles(input){
+    if(batch&&!batch.done)return;
+    const files=[...input].filter(file=>/\.(?:mp3|flac|wav|aiff?|m4a|mp4|aac|wma|ogg|oga|opus)$/i.test(file.name));
+    if(!files.length){status.textContent='Aucun fichier audio pris en charge.';return;}
+    if(files.length>1000){status.textContent='Choisis au maximum 1 000 fichiers par lot.';return;}
+    const items=files.map(file=>{
+      const line=element('li','library-upload-item','');
+      const state=element('span','','En attente');
+      line.append(element('strong','',file.name),element('small','',bytes(file.size)),state);
+      return {file,line,state,amount:0,phase:'waiting'};
+    });
+    batch={items,autoPublish:publication.checked,active:0,paused:false};
+    publication.disabled=$('library-files').disabled=$('library-folder').disabled=true;
+    progress.hidden=false;progress.max=items.length;progress.value=0;
+    $('library-import-results').replaceChildren(...items.map(item=>item.line));
+    activate('import');pump(batch);
+  }
+  pauseButton.onclick=()=>{if(batch&&!batch.done){batch.paused=!batch.paused;pump(batch);}};
+  cancelButton.onclick=()=>{
+    if(!batch||batch.done)return;
+    batch.paused=true;
+    for(const item of batch.items){
+      if(item.phase==='waiting'){item.phase='cancelled';reportItem(item,1,'Import annulé.');}
+    }
+    for(const item of batch.items)if(item.phase==='sending')item.xhr?.abort();
+    pump(batch);
+  };
+  retryButton.onclick=()=>{
+    if(batch?.done)importFiles(batch.items.filter(item=>['failed','cancelled'].includes(item.phase)).map(item=>item.file));
+  };
+  $('library-folder-label').hidden=!('webkitdirectory' in $('library-folder'));
+  for(const id of ['library-files','library-folder'])$(id).onchange=event=>importFiles(event.currentTarget.files);
   drop.ondragover=event=>{event.preventDefault();drop.classList.add('is-dragging');};
   drop.ondragleave=()=>drop.classList.remove('is-dragging');
-  drop.ondrop=event=>{event.preventDefault();drop.classList.remove('is-dragging');importFiles([...event.dataTransfer.files]);};
+  drop.ondrop=event=>{event.preventDefault();drop.classList.remove('is-dragging');importFiles(event.dataTransfer.files);};
+  panel.addEventListener('cancel',event=>{
+    if(batch&&!batch.done&&!confirm('Fermer la fenêtre ? La file d’import continuera.'))event.preventDefault();
+  });
 
   const useBackup=()=>window.spicifyBackup;
   $('personal-backup').onclick=()=>useBackup().download().catch(showError);
