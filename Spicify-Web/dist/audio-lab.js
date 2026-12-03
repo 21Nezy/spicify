@@ -130,7 +130,40 @@
   view.setAttribute('aria-label',local('Visualisation du signal','Signal visualization'));
   view.add(new Option(local('Spectre','Spectrum'),'spectrum'));
   view.add(new Option(local('Forme d’onde','Waveform'),'wave'));
-  signal.append(view,signalCanvas,metrics,reset,element('p','settings-note',local(
+  view.add(new Option(local('Spectre circulaire','Circular spectrum'),'circle'));
+  view.add(new Option(local('Onde minimale','Minimal waveform'),'minimal'));
+  const visual = read('studio-visualizer', {});
+  if ([...view.options].some(option=>option.value===visual?.mode)) view.value=visual.mode;
+  const tint = element('input','','');
+  tint.type='color';
+  tint.value=/^#[0-9a-f]{6}$/i.test(visual?.tint||'')?visual.tint:'#a78bfa';
+  const customTint=element('input','','');
+  customTint.type='checkbox';customTint.checked=visual?.customTint===true;
+  const sensitivity=element('input','','');
+  sensitivity.type='range';sensitivity.min=50;sensitivity.max=150;sensitivity.step=5;
+  sensitivity.value=Number.isFinite(visual?.sensitivity)?visual.sensitivity:100;
+  const speed=element('select','','');
+  speed.add(new Option(local('Économie · 15 i/s','Power saving · 15 FPS'),'15'));
+  speed.add(new Option('30 FPS','30'));
+  speed.value=visual?.fps===30?'30':'15';
+  function visualField(caption, control) {
+    const field=element('label','studio-field',caption);
+    field.append(control);
+    return field;
+  }
+  const visualControls=element('div','studio-fields','');
+  visualControls.append(visualField(local('Couleur personnalisée','Custom color'),customTint),
+    visualField(local('Couleur','Color'),tint),
+    visualField(local('Sensibilité','Sensitivity'),sensitivity),
+    visualField(local('Fluidité','Frame rate'),speed));
+  function saveVisual(){
+    tint.disabled=!customTint.checked;
+    save('studio-visualizer',{mode:view.value,tint:tint.value,customTint:customTint.checked,
+      sensitivity:Number(sensitivity.value),fps:Number(speed.value)});
+  }
+  tint.disabled=!customTint.checked;
+  for(const control of [view,tint,customTint,sensitivity,speed])control.addEventListener('change',saveVisual);
+  signal.append(view,visualControls,signalCanvas,metrics,reset,element('p','settings-note',local(
     'Mesure après traitement et réglage du volume. Les crêtes sont mesurées aux échantillons. Le compteur de clipping indique les échantillons atteignant 0 dBFS.',
     'Measured after processing and volume. Peaks are sample peaks. The clipping counter shows samples that reach 0 dBFS.')));
   const brush=signalCanvas.getContext('2d');
@@ -139,16 +172,19 @@
     const analyser=soundEngine.analyser;
     if(!brush||!analyser)return;
     const {width:w,height:h}=signalCanvas;
-    const wave=view.value==='wave';
+    const wave=view.value==='wave'||view.value==='minimal';
+    const circular=view.value==='circle';
+    const strength=Number(sensitivity.value)/100;
     const count=wave?analyser.fftSize:analyser.frequencyBinCount;
     if(signalData?.length!==count)signalData=new Uint8Array(count);
     brush.clearRect(0,0,w,h);
-    const accent=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#a78bfa';
+    const accent=customTint.checked?tint.value:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#a78bfa';
     brush.fillStyle=brush.strokeStyle=accent;
     if(wave){
       analyser.getByteTimeDomainData(signalData);
       brush.lineWidth=2;brush.beginPath();
-      signalData.forEach((value,i)=>brush[i?'lineTo':'moveTo'](i*w/(count-1),h/2+(value-128)*h/280));
+      const amplitude=view.value==='minimal'?0.45:1;
+      signalData.forEach((value,i)=>brush[i?'lineTo':'moveTo'](i*w/(count-1),h/2+(value-128)*h/280*strength*amplitude));
       brush.stroke();
     }else{
       analyser.getByteFrequencyData(signalData);
@@ -156,7 +192,16 @@
         const start=Math.floor((count*.9)**(i/80))-1,end=Math.ceil((count*.9)**((i+1)/80));
         let level=0;
         for(let j=start;j<end;j++)level=Math.max(level,signalData[j]||0);
-        const bar=level*h/255;brush.fillRect(i*w/80,h-bar,w/80-2,bar);
+        const ratio=Math.min(1,level*strength/255);
+        if(circular){
+          const angle=i*2*Math.PI/80-Math.PI/2;
+          const x=Math.cos(angle),y=Math.sin(angle),radius=h*.23,reach=radius+ratio*h*.24;
+          brush.lineWidth=2;
+          brush.beginPath();brush.moveTo(w/2+x*radius,h/2+y*radius);
+          brush.lineTo(w/2+x*reach,h/2+y*reach);brush.stroke();
+        }else{
+          const bar=ratio*h;brush.fillRect(i*w/80,h-bar,w/80-2,bar);
+        }
       }
     }
   }
@@ -285,18 +330,22 @@
     'A profile saves both equalizers and the preamp. Your selected volume stays the same.')));
   root.append(status,signal,eq,devices);
 
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  let peakBuffer;
   function draw(now){
     frame=0;
     if(!wanted||!dialog.open||document.hidden)return;
     frame=requestAnimationFrame(draw);
-    if(now-lastDraw<40)return;
+    const fps=reducedMotion.matches||settings.motion===false?8:Number(speed.value);
+    if(now-lastDraw<1000/fps)return;
     lastDraw=now;
     if(drawCurve){paintCurve();drawCurve=false;}
     if(soundEngine.context?.state!=='running')return;
     paintSignal();
     if(usingFallback&&soundEngine.analyser&&!audio.paused){
       const analyser=soundEngine.analyser;
-      const buffer=new Float32Array(analyser.fftSize);
+      if(peakBuffer?.length!==analyser.fftSize)peakBuffer=new Float32Array(analyser.fftSize);
+      const buffer=peakBuffer;
       analyser.getFloatTimeDomainData(buffer);
       let peak=0,sum=0;
       for(const sample of buffer){peak=Math.max(peak,Math.abs(sample));sum+=sample*sample;}

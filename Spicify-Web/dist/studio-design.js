@@ -211,7 +211,11 @@
   window.addEventListener('spicify:before-track-change',()=>{if(trackDeadline)resetSleep();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateSleep();});
   dialog.addEventListener('close',()=>clearInterval(displayTimer));
-  dialog.append(header,toolbar,grid,manage,transfers,status,utility);
+  const openVisualizer=button(uiLanguage==='en'?'Open visualizer':'Ouvrir le visualiseur',()=>{
+    dialog.close();
+    $('open-audio-lab').click();
+  });
+  dialog.append(header,toolbar,grid,manage,transfers,status,utility,openVisualizer);
   document.body.append(dialog);
   $('open-studio').onclick=()=>{
     menu.open=false;

@@ -39,7 +39,15 @@
       right: clampSize(value?.right, 185, 420)
     };
   }
-  let state = normalize(read('studio-layout', null));
+  const desktopViewport = matchMedia('(min-width:951px)');
+  const preferenceKey = () => desktopViewport.matches ? 'studio-layout' : 'studio-layout-mobile';
+  const loadLayout = () => normalize(read(preferenceKey(), read('studio-layout', null)));
+  let state = loadLayout();
+  const profileLimit = 12;
+  const storedProfiles = read('studio-layout-profiles', []);
+  const profiles = Array.isArray(storedProfiles) ? storedProfiles
+    .filter(entry => typeof entry?.name === 'string' && entry.name.trim() && entry.name.length <= 40)
+    .slice(0, profileLimit).map(entry => ({name: entry.name, layout: normalize(entry.layout)})) : [];
   const panel = element('details', 'studio-utility studio-layout', '');
   panel.append(element('summary', '', label('Disposition et accueil', 'Layout and home')));
   $('design-studio').append(panel);
@@ -48,7 +56,7 @@
   const ranges = {};
   function change(patch) {
     state = normalize({...state, ...patch});
-    save('studio-layout', state);
+    save(preferenceKey(), state);
     apply();
     refresh();
   }
@@ -85,6 +93,59 @@
   const list = element('ul', 'studio-home-order', '');
   desktopFields.append(preset, sizeFields);
   panel.append(desktopFields, list, reset);
+  const profileTools = element('div', 'studio-toolbar', '');
+  const profileSelect = element('select', '', '');
+  profileSelect.setAttribute('aria-label', label('Profils de disposition', 'Layout profiles'));
+  const profileName = element('input', '', '');
+  profileName.maxLength = 40;
+  profileName.placeholder = label('Nom du profil', 'Profile name');
+  profileName.setAttribute('aria-label', profileName.placeholder);
+  const profileStatus = element('p', 'studio-status', '');
+  profileStatus.setAttribute('role', 'status');
+  const selectedProfile = () => profileSelect.value === '' ? -1 : Number(profileSelect.value);
+  const applyProfile = element('button', '', label('Appliquer le profil', 'Apply profile'));
+  const saveProfile = element('button', '', label('Enregistrer un profil', 'Save a profile'));
+  const deleteProfile = element('button', '', label('Supprimer le profil', 'Delete profile'));
+  for (const button of [applyProfile, saveProfile, deleteProfile]) button.type = 'button';
+  function refreshProfiles(index = -1) {
+    profileSelect.replaceChildren(new Option(label('Choisir un profil', 'Choose a profile'), ''),
+      ...profiles.map((profile, i) => new Option(profile.name, String(i))));
+    profileSelect.value = index < 0 ? '' : String(index);
+    applyProfile.disabled = deleteProfile.disabled = index < 0;
+  }
+  profileSelect.onchange = () => {
+    applyProfile.disabled = deleteProfile.disabled = selectedProfile() < 0;
+    profileStatus.textContent = '';
+  };
+  applyProfile.onclick = () => {
+    const profile = profiles[selectedProfile()];
+    if (!profile) return;
+    change(profile.layout);
+    profileStatus.textContent = label('Profil appliqué.', 'Profile applied.');
+  };
+  saveProfile.onclick = () => {
+    const name = profileName.value.trim();
+    if (!name || profiles.length >= profileLimit || profiles.some(profile => profile.name.toLowerCase() === name.toLowerCase())) {
+      profileStatus.textContent = label('Choisis un nom unique. Limite de 12 profils.', 'Choose a unique name. Limit of 12 profiles.');
+      return;
+    }
+    profiles.push({name, layout: normalize(state)});
+    save('studio-layout-profiles', profiles);
+    refreshProfiles(profiles.length - 1);
+    profileName.value = '';
+    profileStatus.textContent = label('Profil enregistré.', 'Profile saved.');
+  };
+  deleteProfile.onclick = () => {
+    const index = selectedProfile();
+    if (index < 0 || !confirm(label('Supprimer ce profil ?', 'Delete this profile?'))) return;
+    profiles.splice(index, 1);
+    save('studio-layout-profiles', profiles);
+    refreshProfiles();
+    profileStatus.textContent = label('Profil supprimé.', 'Profile deleted.');
+  };
+  profileTools.append(profileSelect, applyProfile, profileName, saveProfile, deleteProfile);
+  panel.append(profileTools, profileStatus);
+  refreshProfiles();
   function apply() {
     for (const [property, value] of [['--studio-library-width', state.left], ['--studio-now-width', state.right]]) {
       if (value) workspace.style.setProperty(property, value + 'px');
@@ -111,7 +172,7 @@
       checkbox.checked = !state.hidden.includes(id);
       checkbox.onchange = () => {
         state.hidden = checkbox.checked ? state.hidden.filter(item => item !== id) : [...state.hidden, id];
-        save('studio-layout', state);
+        save(preferenceKey(), state);
         apply();
       };
       visibility.append(checkbox, title);
@@ -127,7 +188,7 @@
           const order = state.order.slice();
           [order[index], order[target]] = [order[target], order[index]];
           state.order = order;
-          save('studio-layout', state);
+          save(preferenceKey(), state);
           apply();
           refresh({id, step});
         };
@@ -141,4 +202,9 @@
   }
   apply();
   refresh();
+  desktopViewport.addEventListener('change', () => {
+    state = loadLayout();
+    apply();
+    refresh();
+  });
 })();
