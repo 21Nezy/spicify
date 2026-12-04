@@ -40,6 +40,10 @@
   gap: 10px;
 }
 .intel-recommendations { margin-top: 12px; }
+.intel-recommendation-item{min-width:0;display:grid;align-content:start;gap:3px}
+.intel-recommendation-item > button:last-child{justify-self:end;font-size:.78rem;color:var(--muted)}
+.intel-recommendation-item > .intel-suggestion{width:100%;text-align:start}
+#intelligence-dialog [data-intelligence=explore]{min-height:36px}
 #intelligence-home .intel-suggestion, #intelligence-dialog .intel-mix, .intel-analysis-track {
   display: flex;
   align-items: center;

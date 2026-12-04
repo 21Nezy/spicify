@@ -5,7 +5,8 @@
   const fields={
     title:'title',titre:'title',artist:'artist',artiste:'artist',album:'album',genre:'genre',
     year:'year',annee:'year',bpm:'bpm',duration:'duration',duree:'duration',
-    key:'key',tonalite:'key',quality:'quality',qualite:'quality',is:'state',etat:'state',month:'month',mois:'month'
+    key:'key',tonalite:'key',quality:'quality',qualite:'quality',is:'state',etat:'state',month:'month',mois:'month',
+    plays:'plays',ecoutes:'plays',added:'added',ajout:'added'
   };
   const naturalGenres=['hip hop','hip-hop','rap','jazz','rock','pop','classique','metal','reggae','soul','house','techno','blues','funk','r&b'];
   const stateValues={favorite:'favorite',favori:'favorite',downloaded:'downloaded',telecharge:'downloaded',
@@ -39,7 +40,7 @@
       if(!Object.hasOwn(fields,key))return token;
       const field=fields[key],value=(quoted??bare).trim();
       let filter;
-      if(['bpm','year','duration'].includes(field))filter=numeric(value,field);
+      if(['bpm','year','duration','plays','added'].includes(field))filter=numeric(value,field);
       else if(field==='state')filter=Object.hasOwn(stateValues,value)?{field,value:stateValues[value]}:null;
       else if(field==='quality')filter=levels.includes(value)?{field,value}:null;
       else if(field==='month')filter=/^(?:19|20)\d{2}-(0[1-9]|1[0-2])$/.test(value)?{field,value}:null;
@@ -74,7 +75,7 @@
       const term=text.trim();
       if(naturalGenres.includes(term)){filters.push({field:'genre',value:term});text='';}
     }
-    return {filters,terms:words(text).slice(0,10),order,invalid,personal:Boolean(order||filters.some(item=>['state','bpm','key','month'].includes(item.field)))};
+    return {filters,terms:words(text).slice(0,10),order,invalid,personal:Boolean(order||filters.some(item=>['state','bpm','key','month','plays','added'].includes(item.field)))};
   }
   function near(a,b){
     if(a.length<4||b.length<3||Math.abs(a.length-b.length)>1)return false;
@@ -133,6 +134,11 @@
     function test(track,row,filter){
       const {field,value}=filter;
       if(field==='month')return plays(track.id)>0;
+      if(field==='plays')return matchesNumber(filter,plays(track.id));
+      if(field==='added'){
+        const date=Date.parse(track.addedAt),now=context.now??Date.now();
+        return date<=now&&matchesNumber(filter,Math.floor((now-date)/86400000));
+      }
       if(field==='similar')return !row.artist.includes(value)&&row.genre.split(/\s*[,;|]\s*/).some(genre=>genres.has(genre));
       if(field==='state'){
         if(value==='favorite')return favorites(track.id);

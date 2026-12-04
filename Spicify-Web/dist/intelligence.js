@@ -10,6 +10,12 @@
   const amount = input => Number.isFinite(input) && input > 0 ? input : 0;
   const known = value => String(value||'').trim().replace(/^(artiste inconnu|unknown artist|unknown album|album inconnu)$/i,'');
   const genres = value => [...new Set(known(value).split(/[;,]/).map(known).filter(Boolean))];
+  const recommendationKey='recommendation-options';
+  function recommendationOptions(){
+    const stored=read(recommendationKey,{});
+    return {enabled:stored?.enabled!==false,discovery:[0,1,2].includes(stored?.discovery)?stored.discovery:1,
+      hidden:Array.isArray(stored?.hidden)?stored.hidden.filter(id=>typeof id==='string').slice(0,200):[]};
+  }
   const flush = () => window.dispatchEvent(new Event('spicify:flush-insights'));
   const setting = $('intelligence-dj');
   const dialog = $('intelligence-dialog');
@@ -132,7 +138,7 @@
     }
     return (fresh.length?fresh:candidates).map(item=>[item,score(item)]).sort((a,b)=>b[1]-a[1]||a[0].id.localeCompare(b[0].id))[0]?.[0];
   }
-  window.spicifyIntelligence = {djNext};
+  window.spicifyIntelligence = {djNext, radio};
 
   const select = (options, value) => {
     const field = document.createElement('select');
@@ -152,9 +158,9 @@
     return node;
   }
   const byScore = (list,score) => list.map(track=>[track,score(track)]).sort((a,b)=>b[1]-a[1]||a[0].title.localeCompare(b[0].title)).map(([track])=>track);
-  function showMix(title, list) {
+  function showMix(title, list, extra={}) {
     if (!list.length) return;
-    selectedMix={title,ids:list.map(track=>track.id)};
+    selectedMix={title,ids:list.map(track=>track.id),...extra};
     view='mix';
     $('search').value='';
     if (dialog.open) dialog.close();
@@ -182,6 +188,9 @@
     if(!dialog.open)dialog.showModal();
     refresh();
   }
+  const explore=button(copy('Explorer','Explore'),()=>open('explore'));
+  explore.dataset.intelligence='explore';
+  dialog.querySelector('.intel-nav').append(explore);
   openButton.onclick=()=>open('mixes');
   dialog.onclick=event=>{if(event.target===dialog)dialog.close();};
   $('close-intelligence').onclick=()=>dialog.close();
@@ -206,22 +215,96 @@
     }
     return art;
   }
+  function radio(title,seeds,genre){
+    const library=eligible(), state=profile(library);
+    const options=recommendationOptions();
+    const results=window.spicifyMusicRadio.plan(library,seeds,{genre,offline:!navigator.onLine,
+      recent:new Set(options.enabled?state.trail.slice(0,12):[]),
+      tempo:track=>bpm(track,state.analyses),personal:options.enabled?track=>relevance(state,track):undefined});
+    if(!results.length){
+      notice(copy('Aucun titre lié d’après les données du catalogue.','No related tracks found in the catalogue data.'));
+      return;
+    }
+    const labels={album:copy('Album','Album'),artist:copy('Artiste','Artist'),genre:copy('Genre','Genre'),tempo:copy('Tempo proche','Similar tempo')};
+    const reasons=Object.fromEntries(results.map(({track,details})=>[track.id,details.map(key=>labels[key]).join(' · ')]));
+    showMix(copy('Radio','Radio')+' · '+title,results.map(item=>item.track),{radio:reasons});
+  }
+  function renderExplore(){
+    const library=eligible();
+    const {byGenre,byDecade}=window.spicifyMusicRadio.facets(library);
+    content.append(element('h3','',copy('Explorer ta bibliothèque','Explore your library')));
+    const options=recommendationOptions();
+    const controls=element('div','intel-toolbar','');
+    const personalize=element('input','','');personalize.type='checkbox';personalize.checked=options.enabled;
+    personalize.onchange=()=>{
+      const current=recommendationOptions();
+      current.enabled=personalize.checked;save(recommendationKey,current);recommendations();refresh();
+    };
+    const discovery=select([['0',copy('Familiarité','Familiar')],['1',copy('Équilibre','Balanced')],['2',copy('Découverte','Discovery')]],String(options.discovery));
+    discovery.disabled=!options.enabled;
+    discovery.onchange=()=>{
+      save(recommendationKey,{...recommendationOptions(),discovery:Number(discovery.value)});recommendations();
+    };
+    controls.append(field(copy('Personnaliser les suggestions','Personalize suggestions'),personalize),
+      field(copy('Préférence de découverte','Discovery preference'),discovery),
+      button(copy('Réinitialiser les suggestions','Reset suggestions'),()=>{
+        save(recommendationKey,{enabled:true,discovery:1,hidden:[]});recommendations();refresh();
+      }));
+    content.append(controls);
+    const section=(title,entries,action)=>{
+      if(!entries.length)return;
+      const row=element('div','intel-recommendations','');
+      for(const [name,list,key] of entries.slice(0,24)){
+        const tile=button('',()=>action(name,list,key),'intel-suggestion');
+        const details=element('span','intel-copy','');
+        details.append(element('strong','',name),element('small','',number.format(list.length)+copy(' titre(s)',' track(s)')));
+        tile.append(artwork(list.find(track=>track.artwork)||list[0]),details);
+        row.append(tile);
+      }
+      content.append(element('h3','',title),row);
+    };
+    const ordering=(a,b)=>b[1].length-a[1].length||String(a[0]).localeCompare(String(b[0]),uiLanguage);
+    section(copy('Genres renseignés','Known genres'),[...byGenre].sort(ordering).map(([genre,list])=>[
+      genre[0].toLocaleUpperCase(uiLanguage)+genre.slice(1),list,genre
+    ]),(name,list,key)=>radio(name,[],key));
+    section(copy('Décennies','Decades'),[...byDecade].sort((a,b)=>b[0]-a[0]).map(([decade,list])=>[
+      copy('Années ','')+decade+copy('','s'),list
+    ]),(name,list)=>showMix(name,list));
+    const unfamiliar=profile(library);
+    const rare=window.spicifyNavigation.groups('artists',library).map(group=>[group.name,group.tracks,group])
+      .filter(([,songs])=>songs.every(song=>!hasListened(unfamiliar,song))).sort(ordering);
+    section(copy('Artistes sans écoute enregistrée','Artists with no recorded plays'),rare,
+      (name,list,group)=>window.spicifyNavigation.open('artists',group));
+    if(!byGenre.size&&!byDecade.size&&!rare.length)
+      content.append(element('p','intel-muted',copy('Aucun groupe à explorer pour le moment.','No groups to explore yet.')));
+  }
   function recommendations() {
     const home=$('intelligence-home');
     if(view!=='home'||$('search').value.trim()) return;
     const list=eligible();
-    home.hidden=!list.length;
-    if (!list.length) return;
+    const options=recommendationOptions();
+    home.hidden=!list.length||!options.enabled;
+    if (home.hidden) return;
     const state=profile(list);
-    const suggestions=byScore(list.filter(track=>canonical(track.id)!==canonical(current)),track=>relevance(state,track)
-      + (hasListened(state,track)?0:2) + seeded(track.id,localDay(new Date())));
+    const hidden=new Set(options.hidden);
+    const suggestions=byScore(list.filter(track=>canonical(track.id)!==canonical(current)&&!hidden.has(canonical(track.id))),track=>relevance(state,track)
+      + (hasListened(state,track)?0:options.discovery*3) + seeded(track.id,localDay(new Date())));
     const row=home.querySelector('.intel-recommendations');
     row.replaceChildren(...suggestions.slice(0,4).map(track=>{
       const item=button('',()=>playTrack(track),'intel-suggestion');
       const text=element('span','intel-copy','');
       text.append(element('strong','',track.title),element('small','',track.artist||''),element('small','intel-reason',reasons(track,state)));
       item.append(artwork(track),text);
-      return item;
+      const wrapper=element('div','intel-recommendation-item','');
+      const hide=button(copy('Masquer','Hide'),()=>{
+        const fresh=recommendationOptions();
+        fresh.hidden=[canonical(track.id),...fresh.hidden.filter(id=>id!==canonical(track.id))].slice(0,200);
+        save(recommendationKey,fresh);recommendations();
+        row.querySelector('button')?.focus();
+      });
+      hide.setAttribute('aria-label',copy('Masquer la suggestion ','Hide suggestion ')+track.title);
+      wrapper.append(item,hide);
+      return wrapper;
     }));
   }
   $('intelligence-home-more').onclick=()=>open('mixes');
@@ -249,7 +332,7 @@
   }
   const rules = () => read('intelligence-rules',[]);
   function byRule(rule,list,state,analyses) {
-    const matches=list.filter(track=>{
+    const matches=window.spicifySmartRules.filter(list,rule.conditions,smartSearchContext).filter(track=>{
       if (rule.artist && !normalize(known(track.artist)).includes(normalize(rule.artist))) return false;
       if (rule.genre && !genres(track.genre).some(genre=>normalize(genre).includes(normalize(rule.genre)))) return false;
       const tempo=bpm(track,analyses);
@@ -319,6 +402,10 @@
     for (const rule of rules()) {
       const card=element('div','intel-rule','');
       card.append(mixCard(rule.name,byRule(rule,list,state,analyses)),button(copy('Modifier','Edit'),()=>{editing=rule;refresh();},'intel-edit'));
+      const condition=window.spicifySmartRules.parse(rule.conditions);
+      if(condition)for(const [key,label] of [['include','ET'],['either','OU'],['exclude','NON']]){
+        if(condition[key])card.append(element('p','intel-muted',copy(label,{ET:'AND',OU:'OR',NON:'NOT'}[label])+' · '+condition[key].split('\n').join(' / ')));
+      }
       cards.append(card);
     }
     custom.append(cards);
@@ -347,6 +434,18 @@
     const sort=select([['score',copy('Pertinence','Relevance')],['heard',copy('Temps d’écoute','Listening time')],['recent',copy('Ajouts récents','Recently added')]],rule.sort||'score');
     listen.name='listen';sort.name='sort';
     form.append(field(copy('Écoute','History'),listen),field(copy('Tri','Sort'),sort));
+    const advanced=element('details','intel-rule-conditions','');
+    advanced.append(element('summary','',copy('Conditions ET, OU et NON','AND, OR and NOT conditions')),
+      element('p','intel-muted',copy('Une recherche par ligne. Exemples : ajout:<=30, ecoutes:>10, genre:rap.','One search per line. Examples: added:<=30, plays:>10, genre:rap.')));
+    const values=window.spicifySmartRules.parse(rule.conditions)||{};
+    const fields={};
+    for(const [key,fr,en] of [['include','ET · toutes ces lignes','AND · all of these'],['either','OU · au moins une ligne','OR · at least one of these'],['exclude','NON · exclure ces lignes','NOT · exclude any of these']]){
+      const control=element('textarea','','');
+      control.name=key;control.rows=2;control.maxLength=240;control.value=values[key]||'';
+      advanced.append(field(copy(fr,en),control));fields[key]=control;
+    }
+    advanced.open=Object.values(values).some(Boolean);
+    form.append(advanced);
     const actions=element('div','intel-actions','');
     const submit=element('button','intel-primary',copy('Enregistrer','Save'));
     submit.type='submit';
@@ -369,8 +468,10 @@
         return;
       }
       if(!rule.id&&rules().length>=100){notice(copy('Maximum de 100 règles atteint.','Maximum of 100 rules reached.'));return;}
+      const conditions=window.spicifySmartRules.parse(Object.fromEntries(Object.keys(fields).map(key=>[key,values[key]])));
+      if(!conditions){notice(copy('Vérifie les conditions avancées. Six lignes maximum par champ.','Check the advanced conditions. Use up to six lines per field.'));return;}
       const updated={id:rule.id||String(Date.now()),name:values.name.trim(),artist:values.artist.trim(),genre:values.genre.trim(),
-        min,max,limit:Number(values.limit),listen:values.listen,sort:values.sort};
+        min,max,limit:Number(values.limit),listen:values.listen,sort:values.sort,conditions};
       save('intelligence-rules',[...rules().filter(item=>item.id!==updated.id),updated]);
       editing=null;
       refresh();
@@ -750,5 +851,6 @@
     if(tab==='insights')renderInsights();
     if(tab==='wrapped')renderWrapped();
     if(tab==='analysis')renderAnalysis();
+    if(tab==='explore')renderExplore();
   }
 })();

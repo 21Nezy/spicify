@@ -567,6 +567,7 @@ function makeTrackRow(track,index,list,manualCollection,canReorder,order,persist
     if (track.artwork) { const img = new Image(); img.src = track.artwork; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; icon.replaceChildren(img); }
     const copy = element('span', 'track-copy', '');
     copy.append(element('span', 'track-title', track.title), element('span', 'track-meta', track.artist));
+    if(selectedMix?.radio?.[track.id])copy.append(element('span','track-meta radio-reason',selectedMix.radio[track.id]));
     play.append(icon, copy);
     play.onclick = () => playTrack(track);
     if (track.id === current) play.setAttribute('aria-current', 'true');
@@ -948,6 +949,14 @@ function nextTarget(direction, automatic) {
       const track = tracks().find(item => item.id === id);
       if (track && (navigator.onLine || track.local)) return {track, queued:true};
     }
+  }
+  if(selectedMix?.radio){
+    const list=mixSelection();
+    const index=list.findIndex(track=>track.id===current);
+    const next=list[index<0?0:index+direction];
+    if(next)return {track:next};
+    if(settings.repeat==='all'&&list.length)return {track:list[direction>0?0:list.length-1]};
+    return;
   }
   const pool = navigator.onLine ? tracks() : personal;
   if(automatic&&direction>0&&settings.intelligentDj&&!selectedMix){const choice=window.spicifyIntelligence?.djNext(pool,current);if(choice)return {track:choice};}

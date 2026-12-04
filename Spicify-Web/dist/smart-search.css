@@ -1,6 +1,7 @@
 .top-search:has(#smart-search-open){
   display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;
 }
+.phone-ui:not([data-phone-page=search]) .top-search:has(#smart-search-open){display:none}
 .top-search:has(#smart-search-open) .studio-shortcut{display:none}
 .top .top-search:has(#smart-search-open) input{padding-right:14px}
 #smart-search-open{white-space:nowrap;padding:8px 10px;border:1px solid var(--line);border-radius:11px;color:var(--ink)}

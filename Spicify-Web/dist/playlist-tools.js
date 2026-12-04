@@ -1,5 +1,14 @@
 (() => {
   const panel = $('playlist-tools');
+  const radio=element('button','','Lancer la radio');
+  radio.type='button';radio.onclick=()=>{
+    const list=activePlaylist();
+    if(!list)return;
+    const byId=new Map(tracks().map(track=>[track.id,track]));
+    const seeds=list.ids.slice(0,30).map(id=>byId.get(id)).filter(Boolean);
+    window.spicifyIntelligence?.radio(list.name,seeds);
+  };
+  panel.append(radio);
   const picker = $('playlist-picker');
   const fileInput = $('playlist-cover-file');
   const nameInput = $('playlist-name');

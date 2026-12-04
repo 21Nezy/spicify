@@ -76,7 +76,8 @@
       const text=(key,max)=>typeof rule[key]==='string'?rule[key].slice(0,max):'';
       const n=(key,max)=>Number.isFinite(rule[key])?Math.max(0,Math.min(max,rule[key])):0;
       map.set(rule.id,{id:rule.id,name:text('name',60),artist:text('artist',80),genre:text('genre',80),min:n('min',300),max:n('max',300),
-        limit:n('limit',99)||25,listen:text('listen',10),sort:text('sort',10)});
+        limit:n('limit',99)||25,listen:text('listen',10),sort:text('sort',10),
+        conditions:window.spicifySmartRules.parse(rule.conditions)||undefined});
     }
     return [...map.values()].slice(0,100);
   }

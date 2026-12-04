@@ -284,6 +284,27 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    return {found,saved};
  });
  assert.deepEqual(smart,{found:true,saved:true});
+ const radio=await run(()=>{
+   const original=catalogue, first=tracks()[0];
+   catalogue=[
+     {...first,id:'radio-seed',artist:'Artiste radio',title:'Graine',genre:'Jazz',year:2013},
+     {...first,id:'radio-answer',artist:'Artiste radio',title:'Titre lié',genre:'Jazz',year:2017},
+     {...first,id:'radio-other',artist:'Autre artiste',title:'Autre titre',genre:'Rock',year:1994}
+   ];
+   $('open-intelligence').click();
+   document.querySelector('[data-intelligence=explore]').click();
+   const explored=$('intelligence-content').textContent.includes('Décennies');
+   const toggle=$('intelligence-content').querySelector('input[type=checkbox]');
+   toggle.click();
+   const optedOut=read('recommendation-options',{}).enabled===false;
+   $('intelligence-content').querySelector('input[type=checkbox]').click();
+   window.spicifyIntelligence.radio('Graine',[catalogue[0]]);
+   const related=selectedMix.ids.length===1&&selectedMix.ids[0]==='radio-answer';
+   const reason=document.querySelector('.radio-reason')?.textContent.includes('Artiste');
+   catalogue=original;view='all';render();
+   return {explored,related,reason,optedOut};
+ });
+ assert.deepEqual(radio,{explored:true,related:true,reason:true,optedOut:true});
  assert.deepEqual(errors,[]);
  console.log({desktop:layout,mobile:result,profiles,visual,controls,cover,details,sizes,largeLibrary,pauseResume:50,pwaCache:cached});
 })().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});

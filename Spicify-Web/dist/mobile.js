@@ -160,6 +160,8 @@
     }
     const track=tracks().find(item=>!item.local&&item.id===row.dataset.trackId);
     if(track)sheet.append(button('Partager le morceau',()=>window.spicifyShare?.('track',track.id,track.title,sheet)));
+    const seed=tracks().find(item=>item.id===row.dataset.trackId);
+    if(seed)sheet.append(button('Lancer la radio',()=>{sheet.close();window.spicifyIntelligence?.radio(seed.title,[seed]);}));
     sheet.append(button('Fermer',()=>sheet.close()));
     sheet.showModal();
   }

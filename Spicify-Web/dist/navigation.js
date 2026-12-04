@@ -198,6 +198,7 @@
     }
     setPinState();
     actions.append(pin);
+    actions.append(button(t('Lancer la radio'),()=>window.spicifyIntelligence?.radio(group.name,group.tracks.slice(0,30))));
     if(group.tracks.some(track=>!track.local))actions.append(button(t('Partager'),()=>
       window.spicifyShare?.(kind==='albums'?'album':'artist',group.id,group.name)));
     details.append(actions);box.append(details);

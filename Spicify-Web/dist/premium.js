@@ -336,6 +336,12 @@
       share.type='button';share.onclick=()=>{context.hidePopover();window.spicifyShare?.('track',track.id,track.title);};
       context.append(share);
     }
+    const seed=tracks().find(item=>item.id===row.dataset.trackId);
+    if(seed){
+      const radio=element('button','','Lancer la radio du morceau');
+      radio.type='button';radio.onclick=()=>{context.hidePopover();window.spicifyIntelligence?.radio(seed.title,[seed]);};
+      context.append(radio);
+    }
     context.style.left=Math.max(8,Math.min(event.clientX,innerWidth-225))+'px';
     context.style.top=Math.max(8,Math.min(event.clientY,innerHeight-190))+'px';
     context.showPopover(); context.querySelector('button')?.focus();
