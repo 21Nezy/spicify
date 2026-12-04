@@ -367,6 +367,18 @@
   }
   window.addEventListener('spicify:lyrics-track',event=>load(event.detail));
   const options=$('lyrics-options');
+  window.spicifyLyricDraft={
+    valid:source=>typeof source==='string'&&source.length<=256*1024&&new TextEncoder().encode(source).length<=256*1024&&
+      parseLrc(source).some(line=>line.text.trim()),
+    lines:source=>sanitize(parseLrc(source)),
+    read:id=>storage('readonly',store=>store.get(id),'lyrics'),
+    async save(id,source){
+      if(!window.spicifyLyricDraft.valid(source))throw Error(language('Un fichier LRC synchronisé est nécessaire.','A timed LRC file is required.'));
+      await storage('readwrite',store=>store.put(source,id),'lyrics');
+      remember(id,sanitize(parseLrc(source)).map(line=>line.text).join(' '));
+      if(trackKey()===id)await load(selected);
+    }
+  };
   $('lyrics-settings-toggle').onclick=()=>{
     options.hidden=!options.hidden;
     $('lyrics-settings-toggle').setAttribute('aria-expanded',String(!options.hidden));sync(true);
