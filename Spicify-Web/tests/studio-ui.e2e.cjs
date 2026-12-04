@@ -118,11 +118,20 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
        }
      }
    }
+   const nativeProjection=lab.requestFullscreen;
+   lab.requestFullscreen=undefined;
+   const projection=[...lab.querySelectorAll('button')].find(item=>item.textContent==='Projection plein écran');
+   projection.click();
+   const projected=lab.classList.contains('visual-projection');
+   projection.click();
+   const restored=!lab.classList.contains('visual-projection');
+   lab.requestFullscreen=nativeProjection;
    lab.close();audio.pause();
-   return {drawn,saved,state:soundEngine.context?.state,signal,position,modes};
+   return {drawn,saved,state:soundEngine.context?.state,signal,position,modes,projected,restored};
  });
  assert.ok(visual.drawn&&visual.signal&&visual.saved==='circle',JSON.stringify(visual));
  assert.equal(visual.modes.length,12,JSON.stringify(visual));
+ assert.ok(visual.projected&&visual.restored);
  const controls=await run(()=>{
    $('open-studio').click();
    const studio=$('design-studio');
@@ -435,6 +444,27 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    return {imported,shifted,undone,redone,saved:saved===area.value};
  });
  assert.deepEqual(editing,{imported:true,shifted:true,undone:true,redone:true,saved:true});
+ const groupPages=await run(()=>{
+   const original=catalogue, first=tracks()[0];
+   catalogue=[
+     {...first,id:'disc-two',title:'Deuxième disque',album:'Album double',albumArtist:'Duo',artist:'Duo',artists:['Duo','Invité'],genre:'Jazz',discNumber:2,trackNumber:1,year:2024},
+     {...first,id:'disc-one',title:'Premier disque',album:'Album double',albumArtist:'Duo',artist:'Duo',artists:['Duo'],genre:'Jazz',discNumber:1,trackNumber:4,year:2024},
+     {...first,id:'jazz-extra',title:'Autre album',album:'Clair',artist:'Trio',artists:['Trio'],genre:'Jazz'}
+   ];
+   const groups=window.spicifyNavigation;
+   const album=groups.groups('albums',catalogue).find(item=>item.name==='Album double');
+   groups.open('albums',album);
+   const ordered=available().map(item=>item.id).join(',')==='disc-one,disc-two';
+   const discs=$('group-details').textContent.includes('Lire le disque 2');
+   const year=$('group-details').textContent.includes('2024');
+   groups.open('artists',groups.groups('artists',catalogue).find(item=>item.name==='Duo'));
+   const details=$('group-details').textContent;
+   const credits=details.includes('Crédits en commun')&&details.includes('Invité');
+   const related=details.includes('Artistes aux genres proches')&&details.includes('Trio');
+   catalogue=original;view='all';groupSelection=null;render();
+   return {ordered,discs,year,credits,related};
+ });
+ assert.deepEqual(groupPages,{ordered:true,discs:true,year:true,credits:true,related:true});
  assert.deepEqual(errors,[]);
  console.log({desktop:layout,mobile:result,profiles,visual,controls,cover,details,sizes,largeLibrary,pauseResume:50,pwaCache:cached});
 })().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});

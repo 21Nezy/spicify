@@ -240,6 +240,7 @@ function available() {
     }
     return searchResults.slice();
   }
+  if (view==='albums'&&groupSelection)return window.spicifyNavigation?.albumOrder(groupSelection.tracks)||groupSelection.tracks.slice();
   if (['albums','artists'].includes(view)) return groupSelection?.tracks.slice() || [];
   const playlist = activePlaylist();
   const mixIds = selectedMix && new Set(selectedMix.ids);
@@ -562,6 +563,10 @@ function makeTrackRow(track,index,list,manualCollection,canReorder,order,persist
     const row = element('li', 'track-row', '');
     row.dataset.trackId=track.id;
     const number = element('span', 'track-number', String(index + 1));
+  if(view==='albums'&&!$('search').value.trim()&&Number(track.trackNumber)>0){
+    number.textContent=String(track.trackNumber);
+    if(Number(track.discNumber)>0)number.title=(uiLanguage==='en'?'Disc ':'Disque ')+track.discNumber;
+  }
     const play = element('button', 'track-main', '');
     const icon = element('span', 'track-icon', track.id === current ? '▶' : '♪');
     icon.setAttribute('aria-hidden', 'true');

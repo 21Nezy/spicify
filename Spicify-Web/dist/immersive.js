@@ -60,6 +60,20 @@
     },3200);
   }
   for(const name of ['pointermove','pointerdown','keydown','focusin'])stage.addEventListener(name,wake,{passive:true});
+  let touchStart=null;
+  record.addEventListener('touchstart',event=>{
+    const point=event.touches[0];
+    touchStart=event.touches.length===1?{x:point.clientX,y:point.clientY}:null;
+  },{passive:true});
+  record.addEventListener('touchcancel',()=>{touchStart=null;},{passive:true});
+  record.addEventListener('touchend',event=>{
+    if(!touchStart||!stage.open)return;
+    const start=touchStart,point=event.changedTouches[0];touchStart=null;
+    if(!point)return;
+    const dx=point.clientX-start.x,dy=point.clientY-start.y;
+    if(dy>85&&dy>Math.abs(dx)*1.6&&stage.scrollTop<=8)stage.close();
+    else if(Math.abs(dx)>95&&Math.abs(dx)>Math.abs(dy)*1.8)$(dx<0?'stage-next':'stage-prev').click();
+  },{passive:true});
   function updateClock(){
     const now=new Date();
     clock.dateTime=now.toISOString();
@@ -142,4 +156,5 @@
   document.addEventListener('visibilitychange',()=>{updateModes();updatePlaying();});
   stage.addEventListener('close',()=>{qualityRequest++;lastTrackId=null;queueOpen=false;renderQueue();updateModes();updatePlaying();});
   updateModes();renderQueue();
+  window.dispatchEvent(new Event('spicify:immersive-ready'));
 })();

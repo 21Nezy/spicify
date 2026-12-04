@@ -171,17 +171,19 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   else await fs.promises.unlink(path.join(kind==='audio'?localFiles:localArt,key));
  }
  function packed(row,base){
-  return { ...(base ? publicTrack(base) : {id:row.id,title:row.title,artist:row.artist,album:row.album,
+  const source=base ? publicTrack(base) : {id:row.id,title:row.title,artist:row.artist,album:row.album,
     filename:row.filename,duration:row.duration,size:row.size,addedAt:row.addedAt,local:false,
-    url:'/api/tracks/'+encodeURIComponent(row.id)+'/stream'}),
-   ...(row.fields||{}), mime:row.mime||base?.mime, genre:row.fields?.genre??row.genre??base?.genre??'',year:row.fields?.year??row.year??null,
+    url:'/api/tracks/'+encodeURIComponent(row.id)+'/stream'};
+  const guestArtists=row.fields?.guestArtists??row.guestArtists??source.guestArtists??[];
+  return { ...source,
+   ...(row.fields||{}), mime:row.mime||base?.mime, genre:row.fields?.genre??row.genre??base?.genre??'',year:row.fields?.year??row.year??source.year??null,
    artwork:row.cover?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork?v='+row.cover:
     row.cover===null?null:base?.artwork?'/api/tracks/'+encodeURIComponent(row.id)+'/artwork':null,
-   albumArtist:row.fields?.albumArtist??row.albumArtist??'',
-   trackNumber:Object.hasOwn(row.fields||{},'trackNumber')?row.fields.trackNumber:row.trackNumber??null,
-   discNumber:Object.hasOwn(row.fields||{},'discNumber')?row.fields.discNumber:row.discNumber??null,
-   guestArtists:row.fields?.guestArtists??row.guestArtists??[],isrc:row.isrc||null,
-   artists:[...new Set([row.fields?.artist??row.artist??base?.artist,...(row.fields?.guestArtists??row.guestArtists??[])].filter(Boolean))],
+   albumArtist:row.fields?.albumArtist??row.albumArtist??source.albumArtist??'',
+   trackNumber:Object.hasOwn(row.fields||{},'trackNumber')?row.fields.trackNumber:row.trackNumber??source.trackNumber??null,
+   discNumber:Object.hasOwn(row.fields||{},'discNumber')?row.fields.discNumber:row.discNumber??source.discNumber??null,
+   guestArtists,isrc:row.isrc||null,
+   artists:[...new Set([row.fields?.artist??row.artist??base?.artist,...guestArtists].filter(Boolean))],
    archivedAt:row.archivedAt||null,
    bpm:row.bpm??base?.bpm,musicalKey:row.musicalKey??base?.musical_key,managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived),deleting:Boolean(row.deleting) };
  }

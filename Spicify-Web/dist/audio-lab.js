@@ -158,10 +158,34 @@
     return field;
   }
   const visualControls=element('div','studio-fields','');
+  const automatic=element('input','','');automatic.type='checkbox';
+  automatic.checked=read('visualizer-auto-genre',false)===true;
   visualControls.append(visualField(local('Couleur personnalisée','Custom color'),customTint),
     visualField(local('Couleur','Color'),tint),
     visualField(local('Sensibilité','Sensitivity'),sensitivity),
-    visualField(local('Fluidité','Frame rate'),speed));
+    visualField(local('Fluidité','Frame rate'),speed),
+    visualField(local('Choisir selon le genre indiqué','Choose by tagged genre'),automatic));
+  automatic.onchange=()=>save('visualizer-auto-genre',automatic.checked);
+  const projection=element('button','','');projection.type='button';
+  function setProjection(active){
+    dialog.classList.toggle('visual-projection',active);
+    projection.setAttribute('aria-pressed',String(active));
+    projection.textContent=active?local('Quitter la projection','Exit projection'):local('Projection plein écran','Fullscreen projection');
+  }
+  projection.onclick=async()=>{
+    const active=!dialog.classList.contains('visual-projection');
+    setProjection(active);
+    try{
+      if(active)await dialog.requestFullscreen?.();
+      else if(!active&&document.fullscreenElement===dialog)await document.exitFullscreen();
+    }catch{}
+  };
+  let nativeProjection=false;
+  document.addEventListener('fullscreenchange',()=>{
+    if(document.fullscreenElement===dialog)nativeProjection=true;
+    else if(nativeProjection){nativeProjection=false;setProjection(false);}
+  });
+  setProjection(false);
   function saveVisual(){
     tint.disabled=!customTint.checked;
     save('studio-visualizer',visualSettings());
@@ -227,13 +251,24 @@
     if(event.detail.includes('studio-visualizer'))loadVisual();
     if(event.detail.includes(profileKey))listVisualProfiles();
   });
-  signal.append(view,visualControls,signalCanvas,advanced,metrics,reset,element('p','settings-note',local(
+  signal.append(projection,view,visualControls,signalCanvas,advanced,metrics,reset,element('p','settings-note',local(
     'Mesure après traitement et réglage du volume. Les crêtes sont mesurées aux échantillons. Le compteur de clipping indique les échantillons atteignant 0 dBFS.',
     'Measured after processing and volume. Peaks are sample peaks. The clipping counter shows samples that reach 0 dBFS.')));
   const brush=signalCanvas.getContext('2d');
   let signalData;
   const bands=new Float32Array(80);
   const drawingMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  let visualTrackGenre='',previousVisual='';
+  window.addEventListener('spicify:lyrics-track',({detail:track})=>{visualTrackGenre=String(track?.genre||'');});
+  function chosenVisual(){
+    if(!automatic.checked)return view.value;
+    const genre=normalize(visualTrackGenre);
+    if(/\b(jazz|soul|ambient|classique|classical)\b/.test(genre))return 'aurora';
+    if(/\b(techno|house|electronic|electronique|dance)\b/.test(genre))return 'tunnel';
+    if(/\b(rock|metal|punk)\b/.test(genre))return 'neon';
+    if(/\b(hip hop|hip-hop|rap|trap)\b/.test(genre))return 'pulse';
+    return view.value;
+  }
   function drawEffect(mode,w,h,color,offset){
     const average=(from,to)=>{
       let sum=0;
@@ -292,8 +327,15 @@
     const analyser=soundEngine.analyser;
     if(!brush||!analyser)return;
     const {width:w,height:h}=signalCanvas;
-    const wave=view.value==='wave'||view.value==='minimal';
-    const circular=view.value==='circle';
+    const mode=chosenVisual();
+    if(mode!==previousVisual){
+      previousVisual=mode;
+      signalCanvas.dataset.visualMode=mode;
+      if(!drawingMotion.matches&&settings.motion!==false)signalCanvas.animate([{opacity:.4},{opacity:effects.opacity/100}],
+        {duration:280,easing:'ease-out'});
+    }
+    const wave=mode==='wave'||mode==='minimal';
+    const circular=mode==='circle';
     const strength=Number(sensitivity.value)*effects.intensity/10_000;
     const count=wave?analyser.fftSize:analyser.frequencyBinCount;
     if(signalData?.length!==count)signalData=new Uint8Array(count);
@@ -304,7 +346,7 @@
     if(wave){
       analyser.getByteTimeDomainData(signalData);
       brush.lineWidth=2;brush.beginPath();
-      const amplitude=view.value==='minimal'?0.45:1;
+      const amplitude=mode==='minimal'?0.45:1;
       signalData.forEach((value,i)=>brush[i?'lineTo':'moveTo'](i*w/(count-1),h/2+(value-128)*h/280*strength*amplitude));
       brush.stroke();
     }else{
@@ -317,9 +359,9 @@
         const target=Math.min(1,level*strength*response/25_500);
         bands[i]+=(target-bands[i])*(1-effects.smoothing/100);
       }
-      if(!['spectrum','circle'].includes(view.value)){
+      if(!['spectrum','circle'].includes(mode)){
         const phase=drawingMotion.matches||settings.motion===false?0:now*effects.speed/180_000;
-        drawEffect(view.value,w,h,accent,phase);
+        drawEffect(mode,w,h,accent,phase);
         return;
       }
       for(let i=0;i<bands.length;i++){
@@ -514,5 +556,9 @@
   };
   window.addEventListener('spicify:audio-state',()=>{drawCurve=true;sync();});
   document.addEventListener('visibilitychange',sync);
-  dialog.addEventListener('close',()=>{wanted=false;soundEngine.requestLab(false);sync();});
+  dialog.addEventListener('close',()=>{
+    wanted=false;soundEngine.requestLab(false);sync();
+    setProjection(false);
+    if(document.fullscreenElement===dialog)document.exitFullscreen().catch(()=>{});
+  });
 })();

@@ -70,7 +70,7 @@ db.exec(`
  );
 `);
 db.transaction(() => {
- for(const [name,type] of [['genre','TEXT'],['bpm','REAL'],['musical_key','TEXT'],['tags_indexed','INTEGER NOT NULL DEFAULT 0']]){
+ for(const [name,type] of [['genre','TEXT'],['bpm','REAL'],['musical_key','TEXT'],['album_details','TEXT'],['tags_indexed','INTEGER NOT NULL DEFAULT 0']]){
   if(!db.pragma('table_info(tracks)').some(column=>column.name===name))db.exec('ALTER TABLE tracks ADD COLUMN '+name+' '+type);
  }
  if (!db.pragma('table_info(playlists)').some(column=>column.name==='cover')) db.exec('ALTER TABLE playlists ADD COLUMN cover TEXT');
@@ -112,7 +112,10 @@ if (fs.existsSync(migrationMarker)) {
 }
 
 function publicTrack(row) {
+ const albumDetails = row.album_details ? JSON.parse(row.album_details) : {};
  return { id: row.id, title: row.title, artist: row.artist, album: row.album,
+   year:albumDetails.year, discNumber:albumDetails.discNumber, trackNumber:albumDetails.trackNumber,
+   albumArtist:albumDetails.albumArtist, guestArtists:albumDetails.guestArtists,
    duration: row.duration, genre:row.genre||'', bpm:row.bpm, musicalKey:row.musical_key, size: row.size, addedAt: row.added_at, filename: path.basename(row.file_path), local: false, url: `/api/tracks/${encodeURIComponent(row.id)}/stream`,
    artwork: row.artwork ? `/api/tracks/${encodeURIComponent(row.id)}/artwork` : null };
 }
@@ -138,22 +141,18 @@ async function indexLibrary() {
   }
  }
  await walk(MUSIC_DIR);
- const upsert = db.prepare(`INSERT INTO tracks(id,file_path,title,artist,album,duration,mime,mtime,size,artwork,genre,bpm,musical_key,tags_indexed)
- VALUES(@id,@file_path,@title,@artist,@album,@duration,@mime,@mtime,@size,@artwork,@genre,@bpm,@musicalKey,@tagsIndexed)
- ON CONFLICT(file_path) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,mime=excluded.mime,mtime=excluded.mtime,size=excluded.size,artwork=COALESCE(excluded.artwork,tracks.artwork),genre=excluded.genre,bpm=excluded.bpm,musical_key=excluded.musical_key,tags_indexed=excluded.tags_indexed`);
+ const upsert = db.prepare(`INSERT INTO tracks(id,file_path,title,artist,album,duration,mime,mtime,size,artwork,genre,bpm,musical_key,album_details,tags_indexed)
+ VALUES(@id,@file_path,@title,@artist,@album,@duration,@mime,@mtime,@size,@artwork,@genre,@bpm,@musicalKey,@albumDetails,2)
+ ON CONFLICT(file_path) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,mime=excluded.mime,mtime=excluded.mtime,size=excluded.size,artwork=COALESCE(excluded.artwork,tracks.artwork),genre=excluded.genre,bpm=excluded.bpm,musical_key=excluded.musical_key,album_details=excluded.album_details,tags_indexed=excluded.tags_indexed`);
  for (const file of found) {
   try {
    const stat = await fs.promises.stat(file); const id = trackId(file);
-   const old = db.prepare('SELECT mtime,size,artwork,genre,bpm,musical_key,tags_indexed FROM tracks WHERE file_path=?').get(file);
+   const old = db.prepare('SELECT title,artist,album,duration,mtime,size,artwork,genre,bpm,musical_key,album_details,tags_indexed FROM tracks WHERE file_path=?').get(file);
    let title = path.basename(file, path.extname(file)), artist = 'Artiste inconnu', album = '', duration = 0, artwork = old?.artwork || null;
-   let genre=old?.genre||'',bpm=old?.bpm||null,musicalKey=old?.musical_key||null,tagsIndexed=1;
+   let genre=old?.genre||'',bpm=old?.bpm||null,musicalKey=old?.musical_key||null,albumDetails=old?.album_details||null;
    const changed=!old||old.mtime!==Math.trunc(stat.mtimeMs)||old.size!==stat.size;
-   if(!changed&&old.tags_indexed)continue;
-   if(changed||!old?.tags_indexed){
-    if(old&&!changed){
-     const prior=db.prepare('SELECT title,artist,album,duration FROM tracks WHERE file_path=?').get(file);
-     ({title,artist,album,duration}=prior);
-    }
+   if(!changed&&old.tags_indexed>=2)continue;
+   if(!changed)({title,artist,album,duration}=old);
     try {
      const meta = await mm.parseFile(file, {duration:true, skipCovers:!changed});
      if(changed){
@@ -163,14 +162,20 @@ async function indexLibrary() {
      genre=meta.common.genres?.join(', ')||'';
      bpm=Number.isFinite(meta.common.bpm)&&meta.common.bpm>0?meta.common.bpm:null;
      musicalKey=typeof meta.common.key==='string'?meta.common.key.slice(0,40):null;
+     const position=value=>Number.isSafeInteger(value)&&value>0&&value<=999?value:null;
+     albumDetails=JSON.stringify({
+      year:Number.isSafeInteger(meta.common.year)&&meta.common.year>=1900&&meta.common.year<=new Date().getFullYear()?meta.common.year:null,
+      albumArtist:typeof meta.common.albumArtist==='string'?meta.common.albumArtist.trim().slice(0,160):'',
+      discNumber:position(meta.common.disk?.no),trackNumber:position(meta.common.track?.no),
+      guestArtists:(meta.common.artists||[]).filter(name=>typeof name==='string'&&name&&name!==artist).slice(0,12).map(name=>name.trim().slice(0,160))
+     });
      const pic = meta.common.picture?.[0];
      if (pic?.data?.length && pic.data.length < 12 * 1024 * 1024) {
       const ext = (pic.format || 'image/jpeg').includes('png') ? '.png' : '.jpg';
       const target = path.join(DATA_DIR,'artwork',id+ext); await fs.promises.writeFile(target,pic.data); artwork = target;
      }
     } catch (e) { console.warn('Métadonnées ignorées pour', path.basename(file), e.message); }
-   }
-   upsert.run({id,file_path:file,title,artist,album,duration,mime:mimeFor(file),mtime:Math.trunc(stat.mtimeMs),size:stat.size,artwork,genre,bpm,musicalKey,tagsIndexed});
+   upsert.run({id,file_path:file,title,artist,album,duration,mime:mimeFor(file),mtime:Math.trunc(stat.mtimeMs),size:stat.size,artwork,genre,bpm,musicalKey,albumDetails});
   } catch (e) { console.warn('Fichier ignoré:', file, e.message); }
  }
  // Keep playlist and history references if a file is moved or temporarily missing.

@@ -130,3 +130,25 @@
 .lyric-editor-actions {display:flex;flex-wrap:wrap;gap:.35rem;}
 .lyric-editor-actions button {color:#fff;background:#281e38;border:1px solid #ffffff47;border-radius:.5rem;padding:.4rem .65rem;}
 .lyric-editor-preview {min-height:1.6em;}
+#group-details[data-kind]:not([hidden]) {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  align-items:start;
+  gap:clamp(.65rem,2.4vw,1.8rem);
+  padding:clamp(.8rem,2.4vw,1.8rem);
+  margin:0 clamp(.5rem,1.4vw,1rem) 1rem;
+  background:color-mix(in srgb,var(--group-color,#43314e) 32%,var(--panel));
+  border:1px solid var(--line);
+  border-radius:1rem;
+}
+#group-details[data-kind]:not(:has(img)) {grid-template-columns:1fr;}
+#group-details[data-kind] > img {width:clamp(72px,17vw,208px);border-radius:.7rem;box-shadow:0 .7rem 2rem #0005;}
+#group-details[data-kind=artists] > img {border-radius:50%;}
+.immersive-group-meta {margin:0;color:var(--muted);}
+.immersive-group-links {min-width:0;}
+.immersive-group-links h3 {margin:.3rem 0;font-size:.85rem;color:var(--muted);}
+.immersive-group-links button {overflow-wrap:anywhere;max-width:100%;text-align:start;}
+@media(max-width:680px) {
+  #group-details[data-kind]:not([hidden]) {grid-template-columns:1fr;}
+  #group-details[data-kind]>img {width:min(28vw,130px);}
+}
