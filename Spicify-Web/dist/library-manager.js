@@ -40,10 +40,43 @@
   const moderation=element('section','','');
   moderation.hidden=true;moderation.dataset.librarySection='social';
   const reportList=element('ul','studio-home-order',''),reportStatus=element('p','studio-status','');
+  const operations=element('ul','studio-home-order',''),operationStatus=element('p','studio-status','');
   reportStatus.setAttribute('role','status');
-  moderation.append(element('h3','','Signalements de profils'),button('Actualiser',()=>drawReports()),reportStatus,reportList);
+  operationStatus.setAttribute('role','status');
+  moderation.append(element('h3','','Signalements de profils'),button('Actualiser',()=>drawReports()),reportStatus,reportList,
+    element('h3','','Invitations et sessions Jam'),button('Afficher les invitations et sessions',()=>drawOperations()),
+    operationStatus,operations);
   body.append(moderation);
   let reportRequest=0;
+  let operationRequest=0;
+  async function drawOperations(){
+    const request=++operationRequest;
+    operationStatus.textContent='Chargement…';
+    operations.replaceChildren();
+    try{
+      const {requests,playlists,jams}=await admin('/social-operations');
+      if(request!==operationRequest)return;
+      operationStatus.textContent='';
+      const entries=[
+        ...requests.map(({sender,recipient,a,b})=>({label:'Demande de @'+sender+' vers @'+recipient,data:{type:'friend',a,b}})),
+        ...playlists.map(({name,handle,id})=>({label:name+' · invitation de @'+handle,data:{type:'playlist',id,handle}})),
+        ...jams.map(({host,count,id})=>({label:'Jam de @'+host+' · '+count+' participant(s)',data:{type:'jam',id}}))
+      ];
+      for(const entry of entries){
+        const row=element('li','social-card','');
+        const caption=entry.data.type==='jam'?'Fermer le Jam':'Annuler l’invitation';
+        const action=button(caption,async()=>{
+          if(!confirm(caption+' ?'))return;
+          action.disabled=true;
+          try{await admin('/social-operations',{method:'POST',body:JSON.stringify(entry.data)});await drawOperations();}
+          catch(error){operationStatus.textContent=error.message;action.disabled=false;}
+        });
+        row.append(element('strong','',entry.label),action);
+        operations.append(row);
+      }
+      if(!entries.length)operations.append(element('li','','Aucune invitation ou session en cours.'));
+    }catch(error){if(request===operationRequest)operationStatus.textContent=error.message;}
+  }
   async function drawReports(){
     const request=++reportRequest;
     reportList.replaceChildren();

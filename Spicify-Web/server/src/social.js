@@ -12,7 +12,8 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
   const settings = doc => ({...publicCard(doc.username,doc), discoverable:doc.social?.discoverable===true,
     shareActivity:doc.social?.shareActivity===true, privateSession:doc.social?.privateSession===true,
     blend:doc.social?.blend===true, paused:doc.social?.paused===true,
-    featured:Array.isArray(doc.social?.featured)?doc.social.featured:[], showStats:doc.social?.showStats===true});
+    featured:Array.isArray(doc.social?.featured)?doc.social.featured:[], showStats:doc.social?.showStats===true,
+    featuredPlaylists:Array.isArray(doc.social?.featuredPlaylists)?doc.social.featuredPlaylists:[]});
   const document = row => typeof row.data==='string' ? JSON.parse(row.data) : row.data;
   const restriction='SELECT decision FROM spicify_social_moderation_log WHERE target=';
   const latest=' ORDER BY created DESC LIMIT 1';
@@ -74,6 +75,28 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
   }));
   const shared=require('./social-playlists')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
   const jam=require('./social-jam')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
+  admin.operations=async()=>{
+    const [requests,playlists]=await Promise.all([
+      query(`SELECT p.a,p.b,s.username AS sender,r.username AS recipient FROM spicify_social_pairs p
+        JOIN ${accounts} s ON s.id=p.sender JOIN ${accounts} r ON r.id=CASE WHEN p.sender=p.a THEN p.b ELSE p.a END
+        WHERE p.state='pending' ORDER BY p.updated DESC LIMIT 100`,[]),
+      shared.adminInvites()
+    ]);
+    return {requests:requests.rows,playlists,jams:jam.adminList()};
+  };
+  admin.cancel=async input=>{
+    const id=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/.test(value);
+    let updated=false;
+    if(input?.type==='jam'&&id(input.id))updated=jam.adminClose(input.id);
+    else if(input?.type==='playlist'&&id(input.id)&&handle(input.handle))updated=await shared.adminCancel(input.id,handle(input.handle));
+    else if(input?.type==='friend'&&id(input.a)&&id(input.b)){
+      const result=await query(`UPDATE spicify_social_pairs SET state='none',sender=NULL,updated=?,revision=revision+1
+        WHERE a=? AND b=? AND state='pending'`,[Date.now(),input.a,input.b]);
+      updated=Boolean(result.rowCount);
+    }else throw error(400,'Action de modération invalide.');
+    if(!updated)throw error(409,'L’invitation ou la session a déjà changé.');
+    return {saved:true};
+  };
   mount('notifications',async req=>{
     const viewer=await authenticate(req,(doc,device,now,id)=>({id,handle:doc.username}));
     const [requests,playlists,jams]=await Promise.all([
@@ -107,7 +130,7 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
       if(!photo(value[key],limit))throw error(400,'Image de profil invalide.');
       images[key]=value[key];
     }
-    let featured;
+    let featured,featuredPlaylists;
     if(Object.hasOwn(value,'featured')){
       if(!Array.isArray(value.featured)||value.featured.length>3||new Set(value.featured).size!==value.featured.length||
         value.featured.some(id=>typeof id!=='string'||id.length>120))throw error(400,'Sélection de profil invalide.');
@@ -118,24 +141,33 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
       }
       featured=value.featured;
     }
+    if(Object.hasOwn(value,'featuredPlaylists')){
+      const ids=value.featuredPlaylists;
+      if(!Array.isArray(ids)||ids.length>3||new Set(ids).size!==ids.length||
+        ids.some(id=>typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)))throw error(400,'Sélection de playlists invalide.');
+      const owner=await authenticate(req,(doc,device,now,id)=>id);
+      if((await shared.showcase(owner,owner,ids)).length!==ids.length)throw error(400,'Sélectionne tes playlists collaboratives.');
+      featuredPlaylists=ids;
+    }
     return authenticate(req,doc=>{
       doc.social={...doc.social,bio:value.bio.trim(),color:value.color,discoverable:value.discoverable,
         shareActivity:value.shareActivity??(doc.social?.shareActivity===true),
         privateSession:value.privateSession??(doc.social?.privateSession===true),blend:value.blend??(doc.social?.blend===true),
         paused:value.paused??(doc.social?.paused===true),showStats:value.showStats??(doc.social?.showStats===true),
-        featured:featured??doc.social?.featured??[],...images};
+        featured:featured??doc.social?.featured??[],featuredPlaylists:featuredPlaylists??doc.social?.featuredPlaylists??[],...images};
       return {profile:settings(doc)};
     });
   });
-  async function participants(req) {
+  async function participants(req,value=req.body?.handle,allowSelf=false) {
     const account=await authenticate(req,(doc,device,now,id)=>({id,doc:{social:doc.social,state:doc.state}}));
     const viewer=account.id;
-    const username=handle(req.body?.handle);
+    const username=handle(value);
     if(!username)throw error(400,'Saisis un pseudonyme exact.');
     const target=(await query(`SELECT id,username,data FROM ${accounts} WHERE username=?`,[username])).rows[0];
-    if(!target||target.id===viewer||document(target).social?.paused||await restricted(target.id))throw error(404,'Profil introuvable.');
+    if(!target||!allowSelf&&target.id===viewer||document(target).social?.paused||await restricted(target.id))throw error(404,'Profil introuvable.');
     return {viewer,target,own:account.doc};
   }
+  require('./social-recaps')({mount,authenticate,participants,relation,stateFor,error});
   require('./social-moderation')({mount,query,accounts,participants,error,admin,mayReport:async(viewer,target)=>{
     const state=stateFor(await relation(viewer,target.id),viewer);
     return ['incoming','outgoing','friends','blocked'].includes(state)||
@@ -195,6 +227,10 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
         profile.stats={favorites:count(Object.values(doc.state?.favorites||{})),
           recent:count(Object.values(doc.state?.history||{}).map(entry=>entry.track))};
       }
+      if(stateFor(await relation(viewer,target.id),viewer)!=='friends')throw error(404,'Profil introuvable.');
+    }
+    if(state==='friends'&&doc.social?.featuredPlaylists?.length){
+      profile.playlists=await shared.showcase(target.id,viewer,doc.social.featuredPlaylists);
       if(stateFor(await relation(viewer,target.id),viewer)!=='friends')throw error(404,'Profil introuvable.');
     }
     return {profile,state};

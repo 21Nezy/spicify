@@ -1,5 +1,5 @@
 (() => {
-  const allowed=new Set(['track','album','artist','playlist','profile']);
+  const allowed=new Set(['track','album','artist','playlist','profile','recap']);
   const valid=value=>typeof value==='string'&&value.length>0&&value.length<=240&&!/[\x00-\x1f]/.test(value);
   const local=(fr,en)=>uiLanguage==='en'?en:fr;
   const panel=element('dialog','studio-design social-dialog','');
@@ -39,12 +39,13 @@
   const ready=new MutationObserver(()=>{if(document.body.classList.contains('authenticated')){ready.disconnect();open();}});
   function open(){
     if(opened||!allowed.has(kind)||!valid(id)||!document.body.classList.contains('authenticated'))return;
-    if(kind==='playlist'||kind==='profile'){
+    if(['playlist','profile','recap'].includes(kind)){
       if(!window.spicifyConnectActive){
         notice(local('Connecte-toi pour ouvrir ce lien privé.','Sign in to open this private link.'));
         return;
       }
-      const reader=kind==='playlist'?window.spicifyCollaborativePlaylists:window.spicifySocialProfile;
+      const reader=kind==='playlist'?window.spicifyCollaborativePlaylists:
+        kind==='recap'?window.spicifyOpenSharedRecap:window.spicifySocialProfile;
       if(!reader)return;
       opened=true;reader(id);
     }else{

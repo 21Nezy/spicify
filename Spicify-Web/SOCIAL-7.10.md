@@ -26,4 +26,14 @@ La pause volontaire dans Communauté masque le profil, bloque les actions social
 
 Le profil peut mettre en avant trois titres du catalogue, avec leurs artistes et albums. Deux compteurs facultatifs indiquent aux amis le nombre de favoris du catalogue et de titres distincts dans l’historique récent.
 
-La 7.10 reste en développement. Il reste notamment les playlists mises en avant sur le profil, le partage des récapitulatifs et la gestion administrative des invitations et des sessions. Les essais serveur de cette étape utilisent SQLite et des morceaux fictifs. PostgreSQL et la lecture Jam simultanée sur deux appareils physiques restent à vérifier.
+Le propriétaire peut mettre en avant jusqu’à trois playlists collaboratives. Seuls les amis dont l’invitation a déjà été acceptée voient ces playlists dans sa fiche.
+
+Les membres ayant accepté l’invitation disposent d’un historique des trente dernières modifications de titres. Le propriétaire peut restaurer la liste de titres précédente. Les titres retirés du catalogue ne sont plus affichés dans l’historique.
+
+Wrapped peut publier un lien privé après un aperçu du mois ou de l’année. Le lien expose les deux compteurs présentés par le navigateur qui mesure l’écoute. L’amitié est vérifiée à chaque ouverture et le remplacement ou la désactivation invalide l’ancien lien. Les administrateurs peuvent annuler les invitations en attente et fermer une session Jam depuis Modération.
+
+## Validation locale
+
+Le parcours Communauté a passé les mêmes contrôles sur SQLite et via node-postgres avec PGlite Socket, sur une instance PostgreSQL embarquée. Pour rejouer ce second parcours, installer `@electric-sql/pglite` et `@electric-sql/pglite-socket` dans un dossier de test, ajouter leurs modules à `NODE_PATH` et lancer `tests/social.e2e.cjs` avec `SPICIFY_TEST_SOCIAL_PG=1`. Edge a vérifié la création et la révocation d’un lien depuis Wrapped.
+
+La 7.10 est candidate locale. La validation sur Supabase et la lecture Jam simultanée sur deux appareils physiques restent à faire. La restauration couvre la dernière modification des titres, et le journal horodaté couvre les restrictions de compte.

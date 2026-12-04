@@ -43,10 +43,23 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
     }));
     return lists.filter(Boolean);
   }
+  async function showcase(owner,viewer,ids){
+    if(!ids.length)return [];
+    const rows=(await query('SELECT * FROM spicify_collaborative_playlists WHERE owner=? AND id IN ('+
+      ids.map(()=>'?').join(',')+')',[owner,...ids])).rows;
+    const visible=await Promise.all(ids.map(async id=>{
+      const row=rows.find(item=>item.id===id);
+      if(!row)return null;
+      const doc=decode(row), guest=member(doc,viewer);
+      if(owner!==viewer&&(!guest||guest.pending||!await allowed(row,doc,viewer)))return null;
+      return {id,name:doc.name};
+    }));
+    return visible.filter(Boolean);
+  }
   mount('playlists',async req=>({playlists:await list(await identity(req))}));
   mount('playlist-create',async req=>{
     const viewer=await identity(req);
-    const doc={name:nameOf(req.body?.name),tracks:[],members:[]};
+    const doc={name:nameOf(req.body?.name),tracks:[],members:[],history:[]};
     const id=randomUUID();
     const result=await query(`INSERT INTO spicify_collaborative_playlists(id,owner,data,audience,updated,revision)
       SELECT ?,?,?,?,CAST(? AS bigint),0 WHERE (SELECT COUNT(*) FROM spicify_collaborative_playlists WHERE owner=?)<50`,
@@ -62,11 +75,16 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
     if(!await allowed(row,doc,viewer.id))throw unavailable();
     const details=summary(row,doc,viewer.id);
     if(details.invited)return {playlist:details};
-    const songs=doc.tracks.length?await catalogue():new Map();
+    const history=doc.history||[];
+    const songs=doc.tracks.length||history.length?await catalogue():new Map();
     return {playlist:{...details,tracks:doc.tracks.flatMap(id=>{
       const song=songs.get(id);
       return song?[{id,title:song.title,artist:song.artist}]:[];
-    }),members:details.role==='owner'||details.role==='admin'
+    }),history:history.map(({action,actor,at,trackId})=>{
+      const song=songs.get(trackId);
+      return {action,actor,at,...(song?{track:{id:trackId,title:song.title}}:{})};
+    }),canUndo:Boolean(details.role==='owner'&&doc.undo),
+      members:details.role==='owner'||details.role==='admin'
       ?doc.members.map(({handle,role,pending})=>({handle,role,pending})):[]}};
   });
   mount('playlist-change',async req=>{
@@ -79,6 +97,7 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
     const details=summary(row,doc,viewer.id);
     const {role,invited}=details;
     const action=input.action;
+    const previousTracks=doc.tracks.slice();
     const edit=['owner','admin','editor'].includes(role);
     const manage=['owner','admin'].includes(role);
     if(row.revision!==input.revision)throw error(409,'La playlist a changé. Actualise-la.');
@@ -113,7 +132,8 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
       if(typeof track!=='string'||track.length>120)throw error(400,'Morceau invalide.');
       const index=doc.tracks.indexOf(track);
       if(action==='add'){
-        if(!(await catalogue()).has(track))throw error(404,'Morceau indisponible dans le catalogue.');
+        const song=(await catalogue()).get(track);
+        if(!song)throw error(404,'Morceau indisponible dans le catalogue.');
         if(index<0){
           if(doc.tracks.length>=200)throw error(409,'La playlist a atteint 200 morceaux.');
           doc.tracks.push(track);
@@ -125,12 +145,43 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
           if(target>=0&&target<doc.tracks.length)[doc.tracks[index],doc.tracks[target]]=[doc.tracks[target],doc.tracks[index]];
         }
       }
+    }else if(action==='undo'&&role==='owner'&&doc.undo){
+      doc.tracks=doc.undo;
+      delete doc.undo;
     }else throw error(403,'Cette action est en dehors de tes permissions.');
+    if(['add','remove','up','down','undo'].includes(action)&&JSON.stringify(previousTracks)!==JSON.stringify(doc.tracks)){
+      const event={action,actor:viewer.handle,at:Date.now()};
+      if(action!=='undo')event.trackId=input.track;
+      doc.history=[event,...(doc.history||[])].slice(0,30);
+      if(action!=='undo')doc.undo=previousTracks;
+    }
     const audience=doc.members.map(item=>'|'+item.id+'|').join('');
     const result=await query('UPDATE spicify_collaborative_playlists SET data=?,audience=?,updated=?,revision=revision+1 WHERE id=? AND revision=?',
       [JSON.stringify(doc),audience,Date.now(),row.id,row.revision]);
     if(!result.rowCount)throw error(409,'La playlist a changé. Actualise-la.');
     return {saved:true};
   });
-  return {list};
+  async function adminInvites(){
+    // Both SQLite and PostgreSQL use the serialized data field for this bounded moderation view.
+    const {rows}=await query(`SELECT p.*,u.username AS host FROM spicify_collaborative_playlists p
+      JOIN ${accounts} u ON u.id=p.owner WHERE p.data LIKE '%"pending":true%'
+      ORDER BY p.updated DESC LIMIT 50`,[]);
+    return rows.flatMap(row=>{
+      const doc=decode(row);
+      return doc.members.filter(guest=>guest.pending).map(guest=>
+        ({id:row.id,name:doc.name,host:row.host,handle:guest.handle}));
+    }).slice(0,100);
+  }
+  async function adminCancel(id,handle){
+    const row=await getRow(id);
+    if(!row)return false;
+    const doc=decode(row),target=doc.members.find(item=>item.handle===handle&&item.pending);
+    if(!target)return false;
+    doc.members=doc.members.filter(item=>item!==target);
+    const audience=doc.members.map(item=>'|'+item.id+'|').join('');
+    const result=await query('UPDATE spicify_collaborative_playlists SET data=?,audience=?,updated=?,revision=revision+1 WHERE id=? AND revision=?',
+      [JSON.stringify(doc),audience,Date.now(),id,row.revision]);
+    return Boolean(result.rowCount);
+  }
+  return {list,showcase,adminInvites,adminCancel};
 };

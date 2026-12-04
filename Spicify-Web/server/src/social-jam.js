@@ -120,5 +120,13 @@ module.exports=({mount,authenticate,query,accounts,relation,stateFor,publicTrack
     room.revision++;room.updated=Date.now();
     return {room:snapshot(room,room.host.id===person.id?'host':'guest')};
   });
-  return {list};
+  function adminList(){
+    sweep();
+    return [...rooms.values()].map(room=>({id:room.id,host:room.host.handle,count:1+[...room.guests.values()].filter(item=>item.joined).length}));
+  }
+  function adminClose(id){
+    sweep();
+    return rooms.delete(id);
+  }
+  return {list,adminList,adminClose};
 };

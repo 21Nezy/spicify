@@ -695,7 +695,7 @@ module.exports=function mountConnect(app,express,{db,publicMode,publicTracks,soc
   }));
  }));
  const socialReads=new Set(['/social/me','/social/find','/social/notifications','/social/blend',
-  '/social/playlists','/social/playlist-open','/social/jams','/social/jam-open']);
+  '/social/playlists','/social/playlist-open','/social/jams','/social/jam-open','/social/recap-open']);
  const socialLimit=rateLimit({windowMs:60000,limit:40,keyGenerator:req=>
   hash(req.get('authorization')||'')+(socialReads.has(req.path)?':read':':write'),
   standardHeaders:false,legacyHeaders:false,message:{error:'Trop de demandes sociales. Réessaie dans un instant.'}});

@@ -7,18 +7,36 @@ const express = require(require.resolve('express',{paths}));
 const Database = require(require.resolve('better-sqlite3',{paths}));
 const mount = require('../server/src/connect');
 
-test('Social profiles are private by default and relationships require consent', async () => {
+const publicMode=process.env.SPICIFY_TEST_SOCIAL_PG==='1';
+test('Social profiles are private by default and relationships require consent'+(publicMode?' (PostgreSQL)':''), async () => {
   process.env.SPICIFY_REGISTRATION_MODE='open';
-  const db=new Database(':memory:');
+  let db,pg,socket;
+  if(publicMode){
+    const {PGlite}=require('@electric-sql/pglite');
+    const {PGLiteSocketServer}=require('@electric-sql/pglite-socket');
+    pg=await PGlite.create('memory://');
+    socket=new PGLiteSocketServer({db:pg,port:0,host:'127.0.0.1',maxConnections:5});
+    await socket.start();
+    process.env.SPICIFY_DATABASE_URL='postgresql://postgres:postgres@'+socket.getServerConn()+'/postgres?sslmode=disable';
+    delete process.env.SPICIFY_RESEND_API_KEY;
+    delete process.env.SPICIFY_MAIL_FROM;
+  }else db=new Database(':memory:');
+  const count=async(table)=>{
+    assert.ok(['spicify_social_pairs','spicify_social_moderation_log'].includes(table));
+    const sql='SELECT COUNT(*) AS count FROM '+table;
+    return publicMode?Number((await pg.query(sql)).rows[0].count):db.prepare(sql).get().count;
+  };
   const app=express();
   const catalogTrack={id:'public-track',title:'Catalogue',artist:'Artiste',album:'Album'};
   const socialAdmin={};
-  mount(app,express,{db,publicMode:false,publicTracks:async()=>[catalogTrack],socialAdmin});
   const server=app.listen(0,'127.0.0.1');
   await once(server,'listening');
+  if(publicMode)process.env.SPICIFY_CONNECT_ORIGIN='https://127.0.0.1:'+server.address().port;
+  mount(app,express,{db,publicMode,publicTracks:async()=>[catalogTrack],socialAdmin});
   const post=async(route,body={},token)=>{
     const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/connect/'+route,{
-      method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+      method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),
+        ...(publicMode?{'X-Forwarded-Proto':'https'}:{})},
       body:JSON.stringify(body)
     });
     return {status:response.status,data:await response.json()};
@@ -45,6 +63,11 @@ test('Social profiles are private by default and relationships require consent',
     assert.deepEqual(requests.map(item=>item.status).sort(),[200,409]);
     const notifications=async token=>(await post('social/notifications',{},token)).data.notifications;
     assert.deepEqual((await notifications(bob)).map(item=>item.type),['friend']);
+    const [pending]=(await socialAdmin.operations()).requests;
+    assert.equal(pending.recipient,'bob-test');
+    await socialAdmin.cancel({type:'friend',a:pending.a,b:pending.b});
+    assert.deepEqual(await notifications(bob),[]);
+    assert.equal((await action(alice,'bob-test','request')).status,200);
     assert.deepEqual(await notifications(outsider),[]);
     assert.equal((await post('social/report',{handle:'bob-test',category:'arbitrary'},alice)).status,400);
     assert.equal((await post('social/report',{handle:'bob-test',category:'spam'},alice)).status,200);
@@ -64,7 +87,7 @@ test('Social profiles are private by default and relationships require consent',
     assert.equal((await socialAdmin.list()).reports[0].restriction,'restricted');
     await socialAdmin.restrict({id:inbox[0].id,enabled:false});
     assert.equal((await post('social/me',{},bob)).status,200);
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM spicify_social_moderation_log').get().count,2);
+    assert.equal(await count('spicify_social_moderation_log'),2);
     assert.equal((await post('social/profile',{...card,paused:true},bob)).status,200);
     assert.equal((await find(alice,'bob-test')).status,404);
     assert.deepEqual((await post('social/me',{},bob)).data.relationships,[]);
@@ -115,7 +138,20 @@ test('Social profiles are private by default and relationships require consent',
     await play('public-track');
     await post('social/profile',{...card,shareActivity:true,privateSession:true},bob);
     assert.equal(await activity(),undefined);
+    const recap={period:'month',start:'2026-01-01',seconds:1200,titles:5};
+    const publish=summary=>post('social/recap-manage',{action:'publish',summary},bob);
+    assert.equal((await publish({...recap,seconds:10_000_000})).status,400);
+    const first=(await publish({...recap,rawHistory:['never stored']})).data;
+    const viewRecap=(token,ref)=>post('social/recap-open',{ref},token);
+    assert.deepEqual((await viewRecap(alice,first.ref)).data.summary,recap);
+    assert.equal((await viewRecap(outsider,first.ref)).status,404);
+    assert.equal((await viewRecap(undefined,first.ref)).status,401);
+    assert.deepEqual((await viewRecap(bob,first.ref)).data.summary,recap);
+    const replacement=(await publish({...recap,titles:6})).data;
+    assert.equal((await viewRecap(alice,first.ref)).status,404);
+    assert.equal((await post('social/recap-manage',{action:'revoke',ref:first.ref},bob)).status,409);
     assert.equal((await action(bob,'alice-test','block')).status,200);
+    assert.equal((await viewRecap(alice,replacement.ref)).status,404);
     assert.equal((await find(alice,'bob-test')).status,404);
     assert.equal((await action(alice,'bob-test','request')).status,404);
     assert.deepEqual((await post('social/me',{},alice)).data.relationships,[]);
@@ -123,6 +159,8 @@ test('Social profiles are private by default and relationships require consent',
     assert.equal((await action(bob,'alice-test','unblock')).status,200);
     assert.equal((await action(alice,'bob-test','request')).status,200);
     assert.equal((await action(bob,'alice-test','accept')).status,200);
+    assert.equal((await post('social/recap-manage',{action:'revoke',ref:replacement.ref},bob)).status,200);
+    assert.equal((await viewRecap(alice,replacement.ref)).status,404);
     const shared=await post('social/playlist-create',{name:'Musique à deux'},alice);
     assert.equal(shared.status,200);
     const {id}=shared.data.playlist;
@@ -131,11 +169,15 @@ test('Social profiles are private by default and relationships require consent',
     assert.equal((await open(outsider)).status,404);
     assert.equal((await change(alice,0,'invite',{handle:'outside-test',role:'reader'})).status,404);
     assert.equal((await change(alice,0,'invite',{handle:'bob-test',role:'reader'})).status,200);
+    assert.equal((await post('social/profile',{...card,featuredPlaylists:[id]},bob)).status,400);
+    assert.equal((await post('social/profile',{...card,featuredPlaylists:[id]},alice)).status,200);
+    assert.deepEqual((await find(bob,'alice-test')).data.profile.playlists,[]);
     assert.deepEqual((await notifications(bob)).map(item=>item.type),['playlist']);
     assert.equal((await open(bob)).data.playlist.invited,true);
     assert.equal((await open(bob)).data.playlist.tracks,undefined);
     assert.equal((await change(bob,1,'add',{track:'public-track'})).status,403);
     assert.equal((await change(bob,1,'accept')).status,200);
+    assert.deepEqual((await find(bob,'alice-test')).data.profile.playlists,[{id,name:'Musique à deux'}]);
     assert.equal((await change(bob,2,'add',{track:'public-track'})).status,403);
     assert.equal((await change(bob,2,'role',{handle:'bob-test',role:'editor'})).status,403);
     assert.equal((await change(alice,2,'role',{handle:'bob-test',role:'editor'})).status,200);
@@ -145,6 +187,12 @@ test('Social profiles are private by default and relationships require consent',
     assert.deepEqual(concurrent.map(response=>response.status).sort(),[200,409]);
     if(concurrent[0].status===409)assert.equal((await change(bob,4,'add',{track:'public-track'})).status,200);
     assert.equal((await open(alice)).data.playlist.tracks[0].title,'Catalogue');
+    const beforeUndo=(await open(alice)).data.playlist;
+    assert.equal(beforeUndo.history[0].actor,'bob-test');
+    assert.equal(beforeUndo.history[0].track.title,'Catalogue');
+    assert.equal((await change(bob,beforeUndo.revision,'undo')).status,403);
+    assert.equal((await change(alice,beforeUndo.revision,'undo')).status,200);
+    assert.deepEqual((await open(alice)).data.playlist.tracks,[]);
     assert.equal((await post('social/playlists',{},bob)).data.playlists.length,1);
     const jam=(await post('social/jam-create',{},alice)).data.room;
     assert.ok(jam?.id);
@@ -170,16 +218,28 @@ test('Social profiles are private by default and relationships require consent',
     assert.equal((await jamOpen(bob)).data.room.role,'host');
     assert.equal((await action(alice,'bob-test','block')).status,200);
     assert.equal((await jamOpen(alice)).status,404);
-    assert.equal((await jamChange(bob,6,'close')).status,200);
+    assert.equal((await socialAdmin.operations()).jams[0].id,jam.id);
+    await socialAdmin.cancel({type:'jam',id:jam.id});
     assert.equal((await jamOpen(bob)).status,404);
     assert.equal((await open(bob)).status,404);
     assert.deepEqual((await post('social/playlists',{},bob)).data.playlists,[]);
+    const otherPlaylist=(await post('social/playlist-create',{name:'Deuxième playlist'},bob)).data.playlist;
+    await post('social/profile',{...card,discoverable:true},outsider);
+    assert.equal((await action(bob,'outside-test','request')).status,200);
+    assert.equal((await action(outsider,'bob-test','accept')).status,200);
+    assert.equal((await post('social/playlist-change',{id:otherPlaylist.id,revision:0,action:'invite',
+      handle:'outside-test',role:'reader'},bob)).status,200);
+    const [pendingPlaylist]=(await socialAdmin.operations()).playlists;
+    assert.equal(pendingPlaylist.id,otherPlaylist.id);
+    await socialAdmin.cancel({type:'playlist',id:otherPlaylist.id,handle:'outside-test'});
+    assert.deepEqual(await notifications(outsider),[]);
     const deletion=await post('account-delete',{password:'A long fixture password 123!',confirmation:'bob-test'},bob);
     assert.equal(deletion.status,200);
     assert.deepEqual((await post('social/me',{},alice)).data.relationships,[]);
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM spicify_social_pairs').get().count,0);
+    assert.equal(await count('spicify_social_pairs'),0);
   }finally{
     await new Promise(resolve=>server.close(resolve));
-    db.close();
+    if(socket){await socket.stop();await pg.close();}
+    else db.close();
   }
 });

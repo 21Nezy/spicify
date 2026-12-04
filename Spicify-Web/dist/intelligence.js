@@ -631,6 +631,12 @@
     });
     actions.append(next);
     card.append(live,actions);
+    if(window.spicifyConnectActive&&window.spicifyManageSharedRecap){
+      card.append(button(copy('Partager ce récapitulatif','Share this recap'),()=>{
+        const summary={period:wrappedPeriod,start:localDay(range.start),seconds:Math.round(data.total),titles:data.titles.size};
+        window.spicifyManageSharedRecap(summary,dialog);
+      }));
+    }
     content.append(card);
   }
 

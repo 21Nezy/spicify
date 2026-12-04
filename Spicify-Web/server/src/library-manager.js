@@ -429,6 +429,8 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   router.get('/social-reports',moderate('list'));
   router.post('/social-reports',json,moderate('review'));
   router.post('/social-restriction',json,moderate('restrict'));
+  router.get('/social-operations',moderate('operations'));
+  router.post('/social-operations',json,moderate('cancel'));
   router.post('/logout',(req,res)=>{
    if(publicMode)sessions.delete(adminToken(req).split('.')[1]);
    res.clearCookie('__Host-spicify-admin',{secure:true,httpOnly:true,sameSite:'strict',path:'/'});res.json({ok:true});

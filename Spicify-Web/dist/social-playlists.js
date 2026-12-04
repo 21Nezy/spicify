@@ -69,6 +69,9 @@
         if(confirm(local('Supprimer cette playlist collaborative ?','Delete this collaborative playlist?')))change('delete');
       }));
       else actions.append(button(local('Quitter la playlist','Leave playlist'),()=>change('leave')));
+      if(playlist.canUndo)actions.append(button(local('Annuler la dernière modification des titres','Undo last track change'),()=>{
+        if(confirm(local('Restaurer la liste de titres précédente ?','Restore the previous track list?')))change('undo');
+      }));
       const edit=role!=='reader';
       const manage=role==='owner'||role==='admin';
       const mine=new Map(tracks().filter(track=>!track.local).map(track=>[track.id,track]));
@@ -128,6 +131,19 @@
           members.append(row);
         }
         draft.append(rename,invite,members);
+      }
+      if(playlist.history?.length){
+        const section=element('details','studio-utility','');
+        const history=element('ol','studio-home-order','');
+        section.append(element('summary','',local('Historique des titres','Track history')),history);
+        const labels={add:local('Ajout','Added'),remove:local('Retrait','Removed'),up:local('Déplacement','Moved'),
+          down:local('Déplacement','Moved'),undo:local('Restauration','Restored')};
+        const date=new Intl.DateTimeFormat(uiLanguage,{dateStyle:'short',timeStyle:'short'});
+        for(const entry of playlist.history){
+          const caption=[labels[entry.action],entry.track?.title,'@'+entry.actor,date.format(new Date(entry.at))].filter(Boolean).join(' · ');
+          history.append(element('li','',caption));
+        }
+        draft.append(section);
       }
     });
   }
