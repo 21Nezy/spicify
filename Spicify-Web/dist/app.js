@@ -224,6 +224,7 @@ function smartSearchContext(library,query){
       Number(deviceCounts[canonical(id)])||0,listeningCounts.get(canonical(id))||0,Number(recent.has(id)||recent.has(canonical(id)))),
     favorite:id=>favorites.has(id)||favorites.has(canonical(id)),
     downloaded:id=>downloads.has(canonical(id)),
+    lyrics:id=>window.spicifyLyricsSearch?.lookup(canonical(id)),
     analysis:id=>{const record=analyzed[canonical(id)];return record?.size===size.get(id)?record:null;},
     periodPlays:(period,id)=>period===month?heard.get(canonical(id))||0:0
   };

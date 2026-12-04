@@ -790,7 +790,7 @@
       const buffer=await context.decodeAudioData(await audioBytes(track));
       const length=Math.min(buffer.length,buffer.sampleRate*90);
       const channels=Array.from({length:Math.min(buffer.numberOfChannels,2)},(_,i)=>buffer.getChannelData(i).slice(0,length));
-      const worker=new Worker('./intelligence-worker.js?v=1');
+      const worker=new Worker('./intelligence-worker.js?v=2');
       let output;
       try{
         output=await new Promise((resolve,reject)=>{
@@ -833,13 +833,16 @@
     const numberLabel = value => new Intl.NumberFormat(uiLanguage,{maximumFractionDigits:1}).format(value);
     stats.append(metric(track.bpm?copy('Tempo du fichier','File tempo'):copy('Tempo estimé','Estimated tempo'),
       track.bpm?numberLabel(track.bpm)+' BPM':data?.bpm?numberLabel(data.bpm)+' BPM':unknown),
-      metric(copy('Tonalité du fichier','File key'),known(track.musicalKey)||unknown),
+      metric(track.musicalKey?copy('Tonalité du fichier','File key'):copy('Tonalité estimée','Estimated key'),
+        known(track.musicalKey)||data?.key||unknown),
       metric(copy('Genre du fichier','File genre'),known(track.genre)||unknown));
     if(data){
       const level=(value,unit)=>Number.isFinite(value)?numberLabel(value)+' '+unit:unknown;
       stats.append(metric(copy('Niveau RMS','RMS level'),level(data.rms,'dBFS')),
         metric(copy('Crête mesurée','Sample peak'),level(data.peak,'dBFS')),
         metric(copy('Écart crête / RMS','Peak-to-RMS range'),level(data.crest,'dB')),
+        metric(copy('Variation des niveaux actifs','Active level variation'),level(data.dynamicRange,'dB')),
+        metric(copy('Centre spectral de l’extrait','Sample spectral centroid'),level(data.centroid,'Hz')),
         metric(copy('Extrait analysé','Sample analyzed'),duration(data.seconds)));
     }
     content.append(stats);

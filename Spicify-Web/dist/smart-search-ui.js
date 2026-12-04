@@ -22,6 +22,7 @@
     controls.set(key,input);return input;
   }
   field('text',local('Mots recherchés','Search terms'));
+  field('lyrics',local('Extrait de paroles','Lyric excerpt'));
   field('artist',local('Artiste','Artist'));field('album','Album');
   field('genre','Genre');field('year',local('Année','Year'),'2015..2020');
   field('bpm','BPM','>120');field('duration',local('Durée','Duration'),'<3:30');
@@ -78,6 +79,13 @@
   function executionNotice(value){
     const parsed=window.spicifySmartSearch.parse(value);
     if(parsed.invalid.length){empty.textContent=local('Un filtre est invalide.','A filter is invalid.');return;}
+    if(parsed.filters.some(item=>item.field==='lyrics')){
+      const state=window.spicifyLyricsSearch?.status();
+      empty.textContent=state==='loading'?local('Lecture de l’index de paroles…','Loading lyric index…'):
+        state==='unavailable'?local('Impossible d’ouvrir l’index de paroles.','Could not open the lyric index.'):
+        local('Recherche dans les paroles importées ou déjà affichées depuis la bibliothèque.','Searches imported lyrics and lyrics previously displayed from the library.');
+      return;
+    }
     if(parsed.filters.some(item=>item.field==='state'&&item.value==='unplayed')){
       empty.textContent=local('Résultats d’après les écoutes connues sur cet appareil.','Results use known plays on this device.');return;
     }

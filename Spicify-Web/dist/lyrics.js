@@ -59,6 +59,50 @@
       .map(line=>({...line, words:Array.isArray(line.words)?line.words.filter(word=>Number.isFinite(word?.time)&&typeof word.text==='string'):[]}))
       .sort((a,b)=>a.time-b.time).slice(0,2000);
   }
+  const searchKey='@spicify:library-lyrics';
+  const searchIndex=new Map();
+  let searchStatus='idle';
+  const remember=(id,text)=>searchIndex.set(id,window.spicifySmartSearch.lyricTokens(text));
+  function loadSearchIndex(){
+    if(searchStatus!=='idle')return;
+    searchStatus='loading';
+    storage('readonly',store=>{
+      const request=store.openCursor();
+      request.onsuccess=()=>{
+        const cursor=request.result;
+        if(!cursor)return;
+        if(cursor.key===searchKey&&Array.isArray(cursor.value)){
+          for(const [id,text] of cursor.value.filter(item=>Array.isArray(item)&&typeof item[1]==='string')){
+            if(!searchIndex.has(id))remember(id,text);
+          }
+        }else if(typeof cursor.value==='string'){
+          remember(cursor.key,sanitize(parseLrc(cursor.value.slice(0,256*1024))).map(line=>line.text).join(' '));
+        }
+        cursor.continue();
+      };
+      return request;
+    },'lyrics').then(()=>{searchStatus='ready';},()=>{searchStatus='unavailable';}).finally(()=>{
+      if(window.spicifySmartSearch.parse($('search').value).filters.some(item=>item.field==='lyrics'))render();
+    });
+  }
+  window.spicifyLyricsSearch={
+    lookup(id){loadSearchIndex();return searchIndex.get(id);},
+    status(){loadSearchIndex();return searchStatus;}
+  };
+  function indexLibraryLyrics(id,text){
+    const excerpt=text.slice(0,32*1024);
+    if(!excerpt.trim())return;
+    remember(id,excerpt);
+    storage('readwrite',store=>{
+      const request=store.get(searchKey);
+      request.onsuccess=()=>{
+        const entries=Array.isArray(request.result)?request.result:[];
+        store.put([[id,excerpt],...entries.filter(entry=>Array.isArray(entry)&&entry[0]!==id)].slice(0,40),searchKey);
+      };
+      return request;
+    },'lyrics').catch(()=>{});
+    if(window.spicifySmartSearch.parse($('search').value).filters.some(item=>item.field==='lyrics'))render();
+  }
   function wordRanges(line,index) {
     const bound=lines[index+1]?.time ?? (audio.duration>line.time&&Number.isFinite(audio.duration) ? audio.duration : line.time+4);
     const last=Math.max(line.time,Math.min(Number.isFinite(line.end)?line.end:bound,bound));
@@ -294,7 +338,7 @@
     try{
       const imported=await storage('readonly',store=>store.get(id),'lyrics').catch(()=>null);
       if(ticket!==version)return;
-      if(imported){display(parseLrc(imported));return;}
+      if(typeof imported==='string'&&imported){display(parseLrc(imported));return;}
       if(!track.local||track.id.startsWith('offline-')){
         const response=await fetch('/api/tracks/'+encodeURIComponent(id)+'/lyrics',{signal});
         if(response.ok){
@@ -302,7 +346,11 @@
           if(ticket!==version)return;
           const items=data.lrc?parseLrc(data.lrc):sanitize(data.lines);
           if(typeof data.plainLyrics==='string')embeddedPlain=data.plainLyrics;
-          if(items.some(line=>line.text.trim())){display(items);return;}
+          if(items.some(line=>line.text.trim())){
+            indexLibraryLyrics(id,sanitize(items).map(line=>line.text).join(' '));
+            display(items);return;
+          }
+          if(embeddedPlain)indexLibraryLyrics(id,embeddedPlain);
         }
       }
     }catch{if(ticket!==version)return;}

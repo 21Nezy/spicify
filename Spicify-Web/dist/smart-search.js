@@ -6,7 +6,7 @@
     title:'title',titre:'title',artist:'artist',artiste:'artist',album:'album',genre:'genre',
     year:'year',annee:'year',bpm:'bpm',duration:'duration',duree:'duration',
     key:'key',tonalite:'key',quality:'quality',qualite:'quality',is:'state',etat:'state',month:'month',mois:'month',
-    plays:'plays',ecoutes:'plays',added:'added',ajout:'added'
+    plays:'plays',ecoutes:'plays',added:'added',ajout:'added',lyrics:'lyrics',paroles:'lyrics'
   };
   const naturalGenres=['hip hop','hip-hop','rap','jazz','rock','pop','classique','metal','reggae','soul','house','techno','blues','funk','r&b'];
   const stateValues={favorite:'favorite',favori:'favorite',downloaded:'downloaded',telecharge:'downloaded',
@@ -75,7 +75,7 @@
       const term=text.trim();
       if(naturalGenres.includes(term)){filters.push({field:'genre',value:term});text='';}
     }
-    return {filters,terms:words(text).slice(0,10),order,invalid,personal:Boolean(order||filters.some(item=>['state','bpm','key','month','plays','added'].includes(item.field)))};
+    return {filters,terms:words(text).slice(0,10),order,invalid,personal:Boolean(order||filters.some(item=>['state','bpm','key','month','plays','added','lyrics'].includes(item.field)))};
   }
   function near(a,b){
     if(a.length<4||b.length<3||Math.abs(a.length-b.length)>1)return false;
@@ -95,6 +95,20 @@
     return a.slice(i)===b.slice(i+1);
   }
   const metadata=new WeakMap();
+  function lyricMatch(tokens,excerpt){
+    const phrase=words(excerpt);
+    if(!phrase.length||phrase.length>20)return false;
+    for(let start=0;start+phrase.length<=tokens.length;start++){
+      let differences=0;
+      for(let index=0;index<phrase.length;index++){
+        const token=tokens[start+index];
+        if(phrase[index]===token)continue;
+        if(++differences>1||phrase.length<3||!near(phrase[index],token)){differences=2;break;}
+      }
+      if(differences<=1)return true;
+    }
+    return false;
+  }
   function index(track){
     if(metadata.has(track))return metadata.get(track);
     const record=Object.fromEntries(['title','artist','album','genre'].map(key=>[key,normalize(track[key])]));
@@ -133,6 +147,7 @@
     }
     function test(track,row,filter){
       const {field,value}=filter;
+      if(field==='lyrics')return lyricMatch(context.lyrics?.(track.id)||[],value);
       if(field==='month')return plays(track.id)>0;
       if(field==='plays')return matchesNumber(filter,plays(track.id));
       if(field==='added'){
@@ -177,7 +192,7 @@
     if(order||terms.length)result.sort((a,b)=>b.count-a.count||b.score-a.score||a.i-b.i);
     return result.map(item=>item.track);
   }
-  const api=Object.freeze({parse,search});
+  const api=Object.freeze({parse,search,lyricTokens:words});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.spicifySmartSearch=api;
 })(globalThis);

@@ -263,7 +263,7 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    const ready=await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(()=>resolve(null),15000))]);
    if(!ready)return false;
    const studio=await caches.match(new URL('./studio-widgets.js?v=1',location.href));
-   const searchAsset=await caches.match(new URL('./smart-search.js?v=1',location.href));
+   const searchAsset=await caches.match(document.querySelector('script[src^="./smart-search.js?"]').src);
    return Boolean(studio?.ok&&searchAsset?.ok);
  });
  assert.ok(cached,'Les nouveaux modules Studio sont disponibles dans le cache PWA');
@@ -284,6 +284,20 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    return {found,saved};
  });
  assert.deepEqual(smart,{found:true,saved:true});
+ const lyricSearch=await run(async()=>{
+   const track=tracks()[0];
+   await playTrack(track);
+   for(let i=0;i<60&&!$('lyrics-sidebar').textContent.includes('Première ligne de test');i++){
+     await new Promise(resolve=>setTimeout(resolve,50));
+   }
+   $('search').value='paroles:"premiere lig ne de test"';render();
+   const wrong=available().length;
+   $('search').value='paroles:"premiere ligme de test"';render();
+   const correct=available().some(item=>item.id===track.id);
+   $('search').value='';render();pausePlayback();
+   return {wrong,correct};
+ });
+ assert.deepEqual(lyricSearch,{wrong:0,correct:true});
  const radio=await run(()=>{
    const original=catalogue, first=tracks()[0];
    catalogue=[
