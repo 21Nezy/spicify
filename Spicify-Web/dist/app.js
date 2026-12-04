@@ -1000,7 +1000,7 @@ function mayPreload(track){
   return false;
 }
 async function prepareNextTrack() {
-  if(audioDirectMode()||transition||audio.loop||!settings.autoplay||audio.paused||audio.seeking||!Number.isFinite(audio.duration))return;
+  if(window.spicifyJamFollowing?.()||audioDirectMode()||transition||audio.loop||!settings.autoplay||audio.paused||audio.seeking||!Number.isFinite(audio.duration))return;
   if(audio.duration-audio.currentTime>Math.max(12,(Number(settings.crossfade)||0)+4)){discardPreload();return;}
   if(!settings.gapless&&!settings.crossfade){discardPreload();return;}
   const target=stableNextTarget();
@@ -1082,7 +1082,7 @@ function finishFade(fade) {
   render();
 }
 async function tickFade() {
-  if(audioDirectMode()||!settings.crossfade||!settings.autoplay||audio.loop||audio.paused||audio.seeking||
+  if(window.spicifyJamFollowing?.()||audioDirectMode()||!settings.crossfade||!settings.autoplay||audio.loop||audio.paused||audio.seeking||
      transition||fadeAttempted===playbackRequest||!Number.isFinite(audio.duration))return;
   const left=audio.duration-audio.currentTime;
   if(left<=.1||left>Math.min(settings.crossfade,audio.duration/2))return;
@@ -1152,7 +1152,7 @@ for (const deck of [audio, spareAudio]) {
   deck.addEventListener('ended', () => {
     if (deck !== audio || !deck.ended || !audioRecovery.wantsPlayback()) return;
     if (transition?.started) finishFade(transition);
-    else if(!transition&&settings.autoplay)playPreparedNext();
+    else if(!transition&&settings.autoplay&&!window.spicifyJamFollowing?.())playPreparedNext();
   });
 }
 $('search').oninput = render;

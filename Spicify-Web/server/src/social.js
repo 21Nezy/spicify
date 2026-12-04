@@ -10,7 +10,8 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
       ...(pictures&&data.avatar?{avatar:data.avatar}:{}),...(pictures&&data.banner?{banner:data.banner}:{})};
   };
   const settings = doc => ({...publicCard(doc.username,doc), discoverable:doc.social?.discoverable===true,
-    shareActivity:doc.social?.shareActivity===true, privateSession:doc.social?.privateSession===true});
+    shareActivity:doc.social?.shareActivity===true, privateSession:doc.social?.privateSession===true,
+    blend:doc.social?.blend===true});
   const document = row => typeof row.data==='string' ? JSON.parse(row.data) : row.data;
   const stateFor = (row, viewer) => {
     if(!row)return 'none';
@@ -59,6 +60,7 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
     res.json(await handler(req));
   }));
   require('./social-playlists')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
+  require('./social-jam')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
   mount('me',async req=>{
     const current=await authenticate(req,(doc,device,now,id)=>({profile:settings(doc),id}));
     return {profile:current.profile,relationships:await list(current.id)};
@@ -68,7 +70,7 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
     if(typeof value.bio!=='string'||value.bio.length>240||typeof value.discoverable!=='boolean'||
       typeof value.color!=='string'||!/^#[0-9a-f]{6}$/i.test(value.color))
       throw error(400,'Profil social invalide.');
-    for(const key of ['shareActivity','privateSession']){
+    for(const key of ['shareActivity','privateSession','blend']){
       if(Object.hasOwn(value,key)&&typeof value[key]!=='boolean')throw error(400,'Visibilité de l’activité invalide.');
     }
     const images={};
@@ -79,17 +81,54 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
     }
     doc.social={...doc.social,bio:value.bio.trim(),color:value.color,discoverable:value.discoverable,
       shareActivity:value.shareActivity??(doc.social?.shareActivity===true),
-      privateSession:value.privateSession??(doc.social?.privateSession===true),...images};
+      privateSession:value.privateSession??(doc.social?.privateSession===true),blend:value.blend??(doc.social?.blend===true),...images};
     return {profile:settings(doc)};
   }));
   async function participants(req) {
-    const viewer=await authenticate(req,(doc,device,now,id)=>id);
+    const account=await authenticate(req,(doc,device,now,id)=>({id,doc:{social:doc.social,state:doc.state}}));
+    const viewer=account.id;
     const username=handle(req.body?.handle);
     if(!username)throw error(400,'Saisis un pseudonyme exact.');
     const target=(await query(`SELECT id,username,data FROM ${accounts} WHERE username=?`,[username])).rows[0];
     if(!target||target.id===viewer)throw error(404,'Profil introuvable.');
-    return {viewer,target};
+    return {viewer,target,own:account.doc};
   }
+  mount('blend',async req=>{
+    const {viewer,target,own}=await participants(req);
+    const other=document(target);
+    if(!publicTracks||stateFor(await relation(viewer,target.id),viewer)!=='friends'||
+      own.social?.blend!==true||other.social?.blend!==true)throw error(404,'Blend indisponible. Les deux amis doivent l’activer.');
+    const catalogue=new Map((await publicTracks()).map(track=>[track.id,track]));
+    const taste=doc=>{
+      const weights=new Map();
+      const add=(id,weight)=>{
+        if(catalogue.has(id))weights.set(id,(weights.get(id)||0)+weight);
+      };
+      for(const favorite of Object.values(doc.state?.favorites||{}))add(favorite.id,3);
+      for(const entry of Object.values(doc.state?.history||{}))add(entry.track?.id,1);
+      return weights;
+    };
+    const left=taste(own),right=taste(other);
+    const attribute=(weights,key)=>new Set([...weights.keys()].map(id=>String(catalogue.get(id)[key]||'').trim().toLowerCase())
+      .filter(value=>value&&!['artiste inconnu','unknown artist'].includes(value)));
+    const overlap=(a,b)=>({common:[...a].filter(value=>b.has(value)),size:new Set([...a,...b]).size,
+      evidence:a.size>0&&b.size>0});
+    const artists=overlap(attribute(left,'artist'),attribute(right,'artist'));
+    const genres=overlap(attribute(left,'genre'),attribute(right,'genre'));
+    const titles=overlap(new Set(left.keys()),new Set(right.keys()));
+    const evidence=[artists,genres,titles].filter(value=>value.evidence);
+    const score=evidence.length?Math.round(evidence.reduce((sum,value)=>sum+value.common.length/value.size,0)*100/evidence.length):null;
+    const ordered=weights=>[...weights].sort((a,b)=>b[1]-a[1]).map(([id])=>id);
+    const a=ordered(left),b=ordered(right);
+    const ids=new Set(titles.common.slice(0,10));
+    for(let i=0;i<Math.max(a.length,b.length)&&ids.size<24;i++){
+      if(a[i])ids.add(a[i]);
+      if(b[i]&&ids.size<24)ids.add(b[i]);
+    }
+    if(stateFor(await relation(viewer,target.id),viewer)!=='friends')throw error(404,'Blend indisponible.');
+    return {score,artists:artists.common.length,genres:genres.common.length,titles:titles.common.length,
+      tracks:[...ids].map(id=>{const {title,artist}=catalogue.get(id);return {id,title,artist};})};
+  });
   mount('find',async req=>{
     const {viewer,target}=await participants(req);
     const state=stateFor(await relation(viewer,target.id),viewer);

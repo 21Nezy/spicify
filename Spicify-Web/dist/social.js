@@ -12,6 +12,8 @@
   const header=element('div','studio-title','');
   header.append(title,makeButton(local('Playlists collaboratives','Collaborative playlists'),()=>{
     dialog.close();window.spicifyCollaborativePlaylists?.();
+  }),makeButton('Jam',()=>{
+    dialog.close();window.spicifyOpenJam?.();
   }),makeButton(local('Fermer','Close'),()=>dialog.close()));
   const status=element('p','studio-status','');status.setAttribute('role','status');
   const body=element('div','','');
@@ -25,6 +27,7 @@
   const discovery=element('input','','');discovery.type='checkbox';
   const shareActivity=element('input','','');shareActivity.type='checkbox';
   const privateSession=element('input','','');privateSession.type='checkbox';
+  const blend=element('input','','');blend.type='checkbox';
   const field=(caption,control)=>{
     const node=element('label','studio-field',caption);
     node.append(control);return node;
@@ -83,7 +86,8 @@
   profile.append(identity,pictures,field(local('Présentation','Bio'),bio),field(local('Couleur du profil','Profile color'),color),
     field(local('Autoriser la recherche par pseudonyme et les demandes d’amis','Allow lookup by username and friend requests'),discovery),
     field(local('Partager mes écoutes du catalogue avec mes amis','Share catalogue listening with my friends'),shareActivity),
-    field(local('Session privée','Private session'),privateSession),submit);
+    field(local('Session privée','Private session'),privateSession),
+    field(local('Autoriser Blend à utiliser mes favoris et mon historique du catalogue avec mes amis','Allow Blend to use catalogue favorites and history with friends'),blend),submit);
   const search=element('form','studio-utility','');
   const handle=element('input','','');handle.type='search';handle.maxLength=36;handle.required=true;handle.autocomplete='off';
   search.append(field(local('Pseudonyme exact','Exact username'),handle),element('button','',local('Rechercher','Search')));
@@ -127,6 +131,26 @@
     result.replaceChildren(matches);
     result.scrollIntoView({block:'nearest'});
   }
+  function showBlend(person,data){
+    const box=element('section','studio-utility','');
+    const heading=element('h3','','Blend · '+person.name);
+    const metric=data.score===null?local('Écoutes insuffisantes pour une comparaison.','Not enough listening data to compare.'):
+      local('Goûts en commun','Shared taste')+' · '+data.score+' %';
+    const evidence=local('Artistes, genres et titres en commun','Shared artists, genres and tracks')+
+      ' · '+[data.artists,data.genres,data.titles].join(' / ');
+    box.append(heading,element('p','',metric),element('p','studio-status',evidence));
+    const songs=element('ol','studio-home-order','');
+    for(const song of data.tracks)songs.append(element('li','',song.title+' · '+song.artist));
+    if(data.tracks.length){
+      box.append(songs,makeButton(local('Enregistrer cette playlist','Save this playlist'),()=>{
+        const ids=data.tracks.map(song=>song.id);
+        const playlist=makeLocalPlaylist(('Blend · '+person.name).slice(0,80),ids);
+        playlists.push(playlist);save('playlists',playlists);renderPlaylists();
+        status.textContent=local('Playlist enregistrée.','Playlist saved.');
+      }));
+    }
+    result.replaceChildren(box);result.scrollIntoView({block:'nearest'});
+  }
   function card(person,state,expanded=false){
     const row=element('li','social-card','');
     const description=element('div','','');
@@ -144,6 +168,7 @@
     row.append(description);
     if(state==='friends'&&!expanded)row.append(makeButton(local('Voir le profil','View profile'),()=>
       run('find',{handle:person.handle},showResult)));
+    if(state==='friends')row.append(makeButton('Blend',()=>run('blend',{handle:person.handle},response=>showBlend(person,response))));
     for(const action of actions[state]||[])row.append(makeButton(labels[action],()=>{
       if(action==='block'&&!confirm(local('Bloquer ce compte ?','Block this account?')))return;
       run('relationship',{handle:person.handle,action},response=>{
@@ -160,7 +185,7 @@
   profile.onsubmit=event=>{
     event.preventDefault();
     run('profile',{bio:bio.value,color:color.value,discoverable:discovery.checked,
-      shareActivity:shareActivity.checked,privateSession:privateSession.checked,...imageValues},response=>{
+      shareActivity:shareActivity.checked,privateSession:privateSession.checked,blend:blend.checked,...imageValues},response=>{
       bio.value=response.profile.bio;
       status.textContent=local('Profil enregistré.','Profile saved.');
     });
@@ -182,6 +207,7 @@
       bio.value=value.bio;color.value=value.color;discovery.checked=value.discoverable;
       for(const key of ['avatar','banner']){delete imageValues[key];previewImage(key,value[key]);}
       shareActivity.checked=value.shareActivity;privateSession.checked=value.privateSession;
+      blend.checked=value.blend;
       draw(response.relationships);body.hidden=false;
     });
   });
