@@ -135,7 +135,7 @@ function safeMaps(doc){
  return doc;
 }
 
-module.exports=function mountConnect(app,express,{db,publicMode}){
+module.exports=function mountConnect(app,express,{db,publicMode,publicTracks}){
  const url=process.env.SPICIFY_DATABASE_URL;
  let site;
  try{const parsed=new URL(process.env.SPICIFY_CONNECT_ORIGIN||process.env.SPICIFY_PUBLIC_ORIGIN);if(parsed.protocol==='https:')site=parsed;}catch{}
@@ -155,11 +155,24 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   pool=new Pool({connectionString:url,max:5,connectionTimeoutMillis:5000});
   pool.on('error',()=>console.error('Connexion PostgreSQL Connect interrompue.'));
  }else if(!publicMode)db.exec('CREATE TABLE IF NOT EXISTS connect_accounts (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, data TEXT NOT NULL)');
+ const accounts=pool?'spicify_connect_accounts':'connect_accounts';
+ const socialSchema=`
+   CREATE TABLE IF NOT EXISTS spicify_social_pairs (
+    a text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    b text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    state text NOT NULL CHECK(state IN ('none','pending','friends')),
+    sender text, block_a integer NOT NULL, block_b integer NOT NULL,
+    updated bigint NOT NULL, revision integer NOT NULL, PRIMARY KEY(a,b)
+   );
+   CREATE INDEX IF NOT EXISTS spicify_social_pairs_by_second ON spicify_social_pairs(b);
+ `;
+ if(!pool&&!publicMode)db.exec(socialSchema);
  async function ensure(){
   if(!pool)return;
   initialized ||= pool.query(`
    CREATE TABLE IF NOT EXISTS spicify_connect_accounts (id text PRIMARY KEY, username text UNIQUE NOT NULL, data jsonb NOT NULL);
    CREATE UNIQUE INDEX IF NOT EXISTS spicify_verified_email_v1 ON spicify_connect_accounts ((data->>'email')) WHERE data ? 'email';
+   ${socialSchema}
   `)
     .catch(failure=>{initialized=null;throw failure;});
   await initialized;
@@ -498,7 +511,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   const result=await reauthenticate(req,(doc,device,now)=>({
    format:'spicify-connect-export',version:1,exportedAt:new Date(now).toISOString(),
    profile:profile(doc),sessions:sessions(doc,device,now),loginAudit:doc.loginAudit||[],library:doc.state,
-   playback:doc.playback||null
+   playback:doc.playback||null,social:doc.social||null
   }));
   res.json(result);
  }));
@@ -665,6 +678,18 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
    return {ok:true};
   }));
  }));
+ const socialLimit=rateLimit({windowMs:60000,limit:40,keyGenerator:req=>hash(req.get('authorization')||''),
+  standardHeaders:false,legacyHeaders:false,message:{error:'Trop de demandes sociales. Réessaie dans un instant.'}});
+ async function socialQuery(sql,args){
+  if(pool){
+   await ensure();
+   let parameter=0;
+   return pool.query(sql.replace(/\?/g,()=>'$'+(++parameter)),args);
+  }
+  const statement=db.prepare(sql);
+  return statement.reader?{rows:statement.all(...args)}:{rowCount:statement.run(...args).changes};
+ }
+ if(enabled)require('./social')({router,wrap,authenticate,storage:{query:socialQuery,accounts},middleware:socialLimit,error,publicTracks});
  app.use('/api/connect',router);
  return enabled;
 };

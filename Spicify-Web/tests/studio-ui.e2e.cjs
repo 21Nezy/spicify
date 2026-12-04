@@ -256,8 +256,7 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
  const cached=await run(async()=>{
    const ready=await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(()=>resolve(null),5000))]);
    if(!ready)return false;
-   const cache=await caches.open('ma-musique-studio-v700-rc1');
-   const studio=await cache.match(new URL('./studio-widgets.js?v=1',location.href));
+   const studio=await caches.match(new URL('./studio-widgets.js?v=1',location.href));
    return Boolean(studio?.ok);
  });
  assert.ok(cached,'Les nouveaux modules Studio sont disponibles dans le cache PWA');

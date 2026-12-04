@@ -195,7 +195,7 @@ const publicReadLimit=rateLimit({windowMs:60_000,limit:360,standardHeaders:'draf
 app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests:null, defaultSrc:["'self'"], scriptSrc:["'self'"], styleSrc:["'self'","'unsafe-inline'"], imgSrc:["'self'","data:","blob:"], mediaSrc:["'self'","blob:"], connectSrc:publicMode?["'self'"]:["'self'",'https://*.onrender.com'], objectSrc:["'none'"], baseUri:["'self'"], frameAncestors:["'none'"] } }, crossOriginResourcePolicy:{policy:'same-origin'} }));
 const managedLibrary=libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile});
 managedLibrary.setup(app,express);
-const connectReady=mountConnect(app,express,{db,publicMode});
+const connectReady=mountConnect(app,express,{db,publicMode,publicTracks:publicMode?()=>managedLibrary.list():null});
 app.use('/api', (req,res,next) => {
  res.set('Cache-Control', 'no-store');
  if (publicMode) {
