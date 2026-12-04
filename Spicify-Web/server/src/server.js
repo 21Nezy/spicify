@@ -196,7 +196,8 @@ app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests:
 const managedLibrary=libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile});
 const socialAdmin={};
 managedLibrary.setup(app,express,socialAdmin);
-const connectReady=mountConnect(app,express,{db,publicMode,publicTracks:publicMode?()=>managedLibrary.list():null,socialAdmin});
+const connectReady=mountConnect(app,express,{db,publicMode,publicTracks:publicMode?()=>managedLibrary.list():null,
+ publishedAudioSize:managedLibrary.publishedAudioSize,socialAdmin});
 app.use('/api', (req,res,next) => {
  res.set('Cache-Control', 'no-store');
  if (publicMode) {

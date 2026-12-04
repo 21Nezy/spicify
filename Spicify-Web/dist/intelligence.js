@@ -14,20 +14,24 @@
   function recommendationOptions(){
     const stored=read(recommendationKey,{});
     return {enabled:stored?.enabled!==false,discovery:[0,1,2].includes(stored?.discovery)?stored.discovery:1,
+      acoustic:stored?.acoustic!==false,
+      reduced:Array.isArray(stored?.reduced)?stored.reduced.filter(name=>typeof name==='string').slice(0,100):[],
       hidden:Array.isArray(stored?.hidden)?stored.hidden.filter(id=>typeof id==='string').slice(0,200):[]};
   }
+  const loweredArtist=track=>normalize(known(track.artist));
+  const artistPenalty=(options,track)=>options.reduced.includes(loweredArtist(track))?12:0;
   const flush = () => window.dispatchEvent(new Event('spicify:flush-insights'));
   const setting = $('intelligence-dj');
-  const dialog = $('intelligence-dialog');
+  const page = $('intelligence-page');
   const content = $('intelligence-content');
   $('intelligence-home-title').textContent=copy('Pour toi','For you');
   $('intelligence-home-more').textContent=copy('Mixes intelligents','Smart mixes');
-  $('close-intelligence').setAttribute('aria-label',copy('Fermer','Close'));
-  dialog.querySelector('[data-intelligence=analysis]').textContent=copy('Analyse locale','Local analysis');
+  $('close-intelligence').textContent=copy('Retour','Back');
+  page.querySelector('[data-intelligence=analysis]').textContent=copy('Analyse locale','Local analysis');
   setting.title=copy('Choisit automatiquement le titre suivant selon tes écoutes.','Automatically chooses the next track based on your listening.');
   const periods = [['day',copy('Jour','Day')],['week',copy('Semaine','Week')],['month',copy('Mois','Month')],['year',copy('Année','Year')]];
   let tab = 'mixes', insightPeriod = 'week', wrappedPeriod = 'month', slide = 0;
-  let date = localDay(new Date()), focusFilter = null, editing = null, analysisBusy = false;
+  let date = localDay(new Date()), focusFilter = null, editing = null, analysisBusy = false, graphArtist = '';
   let cachedDays, cachedRaw, cachedProfile;
 
   function loggedDays() {
@@ -101,10 +105,14 @@
   const getMetrics = (state,track) => state.metrics.get(canonical(track.id))||{plays:0,heard:0,skips:0,last:''};
   const hasListened = (state,track) => state.seen.has(canonical(track.id))||Boolean(getMetrics(state,track).last);
   const getAnalysis = () => read('intelligence-audio',{});
-  const bpm = (track, analyses) => {
-    const measured=analyses[canonical(track.id)];
-    return amount(Number(track.bpm)) || (measured?.size===(track.size||null) ? amount(measured.bpm) : 0);
+  const analysisOf = (track, analyses) => {
+    const record=analyses[canonical(track.id)];
+    return record?.size===(track.size||null)?record:null;
   };
+  const bpm = (track, analyses) => {
+    return amount(Number(track.bpm)) || amount(analysisOf(track,analyses)?.bpm);
+  };
+  const keyOf = (track, analyses) => known(track.musicalKey||analysisOf(track,analyses)?.key).toLowerCase();
   function relevance(state,track) {
     const id=canonical(track.id), item=getMetrics(state,track);
     const artist=known(track.artist), album=known(track.album);
@@ -125,16 +133,32 @@
     return (hash>>>0)/4294967296;
   }
   function djNext(pool,currentId) {
-    const all=eligible(pool), state=profile(all), analyses=getAnalysis();
+    const all=eligible(pool), state=profile(all), preferences=recommendationOptions();
+    const analyses=preferences.acoustic?state.analyses:{};
     const track=pool.find(item=>item.id===currentId);
-    const candidates=all.filter(item=>canonical(item.id)!==canonical(currentId));
+    const {mode,target}=read('intelligence-dj-mode',{});
+    const normalized=value=>normalize(known(value));
+    const selected={
+      discovery:item=>!hasListened(state,item),
+      favorite:item=>state.liked.has(canonical(item.id)),
+      energy:item=>bpm(item,analyses)>=125,
+      calm:item=>bpm(item,analyses)>0&&bpm(item,analyses)<=95,
+      artist:item=>[item.artist,...(Array.isArray(item.artists)?item.artists:[]).map(artist=>artist?.name||artist)].some(name=>normalized(name)===target),
+      genre:item=>genres(item.genre).some(genre=>normalized(genre)===target)
+    };
+    const rule=mode==='rule'?rules().find(item=>item.id===target):null;
+    const filtered=mode==='rule'?(rule?byRule(rule,all,state,analyses):[]):
+      Object.hasOwn(selected,mode)?all.filter(selected[mode]):all;
+    const candidates=filtered.filter(item=>canonical(item.id)!==canonical(currentId));
     const fresh=candidates.filter(item=>state.trail.indexOf(canonical(item.id))<0||state.trail.indexOf(canonical(item.id))>=Math.min(8,Math.floor(candidates.length/2)));
-    const reference=track?bpm(track,analyses):0;
+    const reference=track?bpm(track,analyses):0, key=track?keyOf(track,analyses):'';
     function score(item) {
       const tempo=bpm(item,analyses);
       const tempoMatch=reference&&tempo ? 1.6*Math.max(0,1-Math.abs(reference-tempo)/35) : 0;
-      const keyMatch=track?.musicalKey && known(track.musicalKey).toLowerCase()===known(item.musicalKey).toLowerCase() ? 0.8 : 0;
-      return relevance(state,item)+tempoMatch+keyMatch;
+      const keyMatch=key&&key===keyOf(item,analyses)?0.8:0;
+      const sharedGenre=track&&genres(track.genre).some(genre=>genres(item.genre).includes(genre));
+      const acoustic=track&&preferences.acoustic?window.spicifyMusicRadio.acousticFit(analysisOf(track,analyses),analysisOf(item,analyses)):0;
+      return (preferences.enabled?relevance(state,item)-artistPenalty(preferences,item):0)+tempoMatch+keyMatch+acoustic+Number(Boolean(sharedGenre));
     }
     return (fresh.length?fresh:candidates).map(item=>[item,score(item)]).sort((a,b)=>b[1]-a[1]||a[0].id.localeCompare(b[0].id))[0]?.[0];
   }
@@ -163,7 +187,6 @@
     selectedMix={title,ids:list.map(track=>track.id),...extra};
     view='mix';
     $('search').value='';
-    if (dialog.open) dialog.close();
     render();
     $('play-mix').focus();
   }
@@ -184,17 +207,25 @@
   function open(which) {
     tab=which;
     slide=0;
-    for (const control of dialog.querySelectorAll('[data-intelligence]')) control.setAttribute('aria-pressed',String(control.dataset.intelligence===tab));
-    if(!dialog.open)dialog.showModal();
-    refresh();
+    for (const control of page.querySelectorAll('[data-intelligence]')) control.setAttribute('aria-pressed',String(control.dataset.intelligence===tab));
+    if(view==='intelligence'&&!page.hidden){refresh();return;}
+    view='intelligence';
+    $('search').value='';
+    render();
+    page.closest('.collection').scrollTop=0;
+    $('intelligence-title').focus();
   }
   const explore=button(copy('Explorer','Explore'),()=>open('explore'));
   explore.dataset.intelligence='explore';
-  dialog.querySelector('.intel-nav').append(explore);
+  const djTab=button('DJ',()=>open('dj'));
+  djTab.dataset.intelligence='dj';
+  page.querySelector('.intel-nav').append(explore,djTab);
   openButton.onclick=()=>open('mixes');
-  dialog.onclick=event=>{if(event.target===dialog)dialog.close();};
-  $('close-intelligence').onclick=()=>dialog.close();
-  for (const control of dialog.querySelectorAll('[data-intelligence]')) control.onclick=()=>open(control.dataset.intelligence);
+  $('close-intelligence').onclick=()=>{
+    if(!$('nav-back').disabled){$('nav-back').click();return;}
+    view='home';render();$('collection-title').focus();
+  };
+  for (const control of page.querySelectorAll('[data-intelligence]')) control.onclick=()=>open(control.dataset.intelligence);
 
   function reasons(track, state) {
     if (state.liked.has(canonical(track.id))) return copy('Dans tes favoris','In your favorites');
@@ -215,20 +246,40 @@
     }
     return art;
   }
-  function radio(title,seeds,genre){
+  function radioBatch(station,played=[]){
     const library=eligible(), state=profile(library);
     const options=recommendationOptions();
-    const results=window.spicifyMusicRadio.plan(library,seeds,{genre,offline:!navigator.onLine,
+    const analyses=options.acoustic?state.analyses:{};
+    const results=window.spicifyMusicRadio.plan(library,station.seeds,{genre:station.genre,mood:station.mood,played,limit:16,offline:!navigator.onLine,
       recent:new Set(options.enabled?state.trail.slice(0,12):[]),
-      tempo:track=>bpm(track,state.analyses),personal:options.enabled?track=>relevance(state,track):undefined});
-    if(!results.length){
+      analysis:options.acoustic?track=>analysisOf(track,analyses):undefined,
+      tempo:track=>bpm(track,analyses),personal:options.enabled?track=>relevance(state,track)-artistPenalty(options,track):undefined});
+    const labels={album:copy('Album','Album'),artist:copy('Artiste','Artist'),genre:copy('Genre','Genre'),tempo:copy('Tempo proche','Similar tempo'),
+      calm:copy('Tempo lent','Slower tempo'),energy:copy('Tempo rapide','Faster tempo'),
+      acoustic:copy('Sonie et spectre proches','Similar loudness and spectrum')};
+    const reasons=Object.fromEntries(results.map(({track,details})=>[track.id,details.map(key=>labels[key]).join(' · ')]));
+    return {tracks:results.map(item=>item.track),reasons};
+  }
+  function radio(title,seeds,genre,mood){
+    const station={seeds,genre,mood,exhausted:false};
+    const batch=radioBatch(station);
+    if(!batch.tracks.length){
       notice(copy('Aucun titre lié d’après les données du catalogue.','No related tracks found in the catalogue data.'));
       return;
     }
-    const labels={album:copy('Album','Album'),artist:copy('Artiste','Artist'),genre:copy('Genre','Genre'),tempo:copy('Tempo proche','Similar tempo')};
-    const reasons=Object.fromEntries(results.map(({track,details})=>[track.id,details.map(key=>labels[key]).join(' · ')]));
-    showMix(copy('Radio','Radio')+' · '+title,results.map(item=>item.track),{radio:reasons});
+    showMix(copy('Radio','Radio')+' · '+title,batch.tracks,{radio:batch.reasons,station});
   }
+  window.addEventListener('spicify:lyrics-track',({detail:track})=>{
+    const station=selectedMix?.station;
+    if(!track||!station||station.exhausted)return;
+    const index=selectedMix.ids.indexOf(track.id);
+    if(index<0||selectedMix.ids.length-index>4)return;
+    const batch=radioBatch(station,selectedMix.ids.map(canonical));
+    if(!batch.tracks.length){station.exhausted=true;return;}
+    selectedMix.ids.push(...batch.tracks.map(item=>item.id));
+    Object.assign(selectedMix.radio,batch.reasons);
+    render();
+  });
   function renderExplore(){
     const library=eligible();
     const {byGenre,byDecade}=window.spicifyMusicRadio.facets(library);
@@ -245,8 +296,15 @@
     discovery.onchange=()=>{
       save(recommendationKey,{...recommendationOptions(),discovery:Number(discovery.value)});recommendations();
     };
+    const acoustic=element('input','','');acoustic.type='checkbox';acoustic.checked=options.acoustic;
+    acoustic.onchange=()=>{
+      save(recommendationKey,{...recommendationOptions(),acoustic:acoustic.checked});
+      nextDecision=null;
+      discardPreload();
+    };
     controls.append(field(copy('Personnaliser les suggestions','Personalize suggestions'),personalize),
       field(copy('Préférence de découverte','Discovery preference'),discovery),
+      field(copy('Utiliser les mesures audio dans le DJ et les radios','Use audio measurements in DJ and radio'),acoustic),
       button(copy('Réinitialiser les suggestions','Reset suggestions'),()=>{
         save(recommendationKey,{enabled:true,discovery:1,hidden:[]});recommendations();refresh();
       }));
@@ -271,12 +329,87 @@
       copy('Années ','')+decade+copy('','s'),list
     ]),(name,list)=>showMix(name,list));
     const unfamiliar=profile(library);
+    section(copy('Ambiances par tempo','Moods by tempo'),[
+      [copy('Calme','Calm'),library.filter(track=>bpm(track,unfamiliar.analyses)>0&&bpm(track,unfamiliar.analyses)<=95),'calm'],
+      [copy('Énergie','Energy'),library.filter(track=>bpm(track,unfamiliar.analyses)>=125),'energy']
+    ].filter(([,songs])=>songs.length),(name,list,key)=>radio(name,[],undefined,key));
     const rare=window.spicifyNavigation.groups('artists',library).map(group=>[group.name,group.tracks,group])
       .filter(([,songs])=>songs.every(song=>!hasListened(unfamiliar,song))).sort(ordering);
     section(copy('Artistes sans écoute enregistrée','Artists with no recorded plays'),rare,
       (name,list,group)=>window.spicifyNavigation.open('artists',group));
+    const forgotten=window.spicifyNavigation.groups('albums',library)
+      .filter(group=>group.tracks.some(song=>hasListened(unfamiliar,song))&&group.tracks.every(song=>{
+        const last=getMetrics(unfamiliar,song).last;
+        return !hasListened(unfamiliar,song)||(last&&last<=localDay(moveDay(new Date(),-30)));
+      })).map(group=>[group.name,group.tracks,group]);
+    section(copy('Albums oubliés','Forgotten albums'),forgotten,(name,list,group)=>window.spicifyNavigation.open('albums',group));
+    const newTracks=byScore(library.filter(track=>Number.isFinite(Date.parse(track.addedAt))),track=>Date.parse(track.addedAt)).slice(0,25);
+    if(newTracks.length)content.append(mixCard(copy('Nouveautés de ma bibliothèque','Recently added'),newTracks));
+    renderArtistGraph(library);
     if(!byGenre.size&&!byDecade.size&&!rare.length)
       content.append(element('p','intel-muted',copy('Aucun groupe à explorer pour le moment.','No groups to explore yet.')));
+  }
+  function renderDj(){
+    const saved=read('intelligence-dj-mode',{});
+    const modes=[['balanced',copy('Équilibre','Balanced')],['discovery',copy('Découverte','Discovery')],
+      ['favorite',copy('Favoris','Favorites')],['energy',copy('Énergie · tempo rapide','Energy · faster tempos')],
+      ['calm',copy('Ambiance calme · tempo lent','Calm · slower tempos')],['artist',copy('Artiste','Artist')],
+      ['genre','Genre'],['rule',copy('Règle personnalisée','Custom rule')]];
+    const mode=select(modes,modes.some(([id])=>id===saved.mode)?saved.mode:'balanced');
+    const target=select([],'');
+    const targetField=field(copy('Sélection','Selection'),target);
+    const list=eligible();
+    const names=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,uiLanguage)).map(name=>[normalize(name),name]);
+    const targets={artist:()=>names(window.spicifyNavigation.groups('artists',list).map(group=>group.name)),
+      genre:()=>names(list.flatMap(track=>genres(track.genre))),rule:()=>rules().map(rule=>[rule.id,rule.name])};
+    function updateTarget(value){
+      target.replaceChildren(new Option(copy('Choisir…','Choose…'),''));
+      targetField.hidden=!Object.hasOwn(targets,mode.value);
+      if(!targetField.hidden)for(const [id,title] of targets[mode.value]())target.add(new Option(title,id));
+      target.value=Array.from(target.options).some(option=>option.value===value)?value:'';
+    }
+    const apply=()=>{
+      save('intelligence-dj-mode',{mode:mode.value,target:target.value});
+      nextDecision=null;
+      discardPreload();
+    };
+    mode.onchange=()=>{updateTarget('');apply();};
+    target.onchange=apply;
+    updateTarget(saved.target||'');
+    content.append(field(copy('Mode DJ','DJ mode'),mode),targetField,
+      element('p','intel-muted',copy('Le DJ choisit le prochain titre lors de la lecture automatique. Si le mode ne trouve aucun morceau, la lecture reprend l’ordre habituel.',
+        'The DJ picks the next track during automatic playback. If the selected mode has no matches, playback follows its usual order.')));
+  }
+  function renderArtistGraph(library){
+    const artists=window.spicifyNavigation.groups('artists',library).filter(artist=>known(artist.name))
+      .sort((a,b)=>a.name.localeCompare(b.name,uiLanguage));
+    if(artists.length<2)return;
+    const graph=element('details','intel-artist-graph','');
+    const control=select(artists.map(group=>[group.id,group.name]),artists.some(group=>group.id===graphArtist)?graphArtist:artists[0].id);
+    const map=element('div','intel-graph-map','');
+    function update(){
+      const anchor=artists.find(group=>group.id===control.value);
+      if(!anchor)return;
+      graphArtist=anchor.id;
+      const landmark=button(anchor.name,()=>window.spicifyNavigation.open('artists',anchor),'intel-graph-anchor');
+      const edges=element('ul','intel-graph-edges','');
+      for(const {group,joint,shared} of window.spicifyMusicRadio.relatedArtists(artists,anchor)){
+        const row=element('li','','');
+        const label=button(group.name,()=>{control.value=group.id;update();control.focus();});
+        const details=[
+          joint?number.format(joint)+copy(' titre(s) crédité(s) aux deux',' shared track credit(s)'):'',
+          shared.length?copy('Genres communs · ','Shared genres · ')+shared.join(', '):''
+        ].filter(Boolean);
+        row.append(label,element('small','intel-muted',details.join(' · ')));
+        edges.append(row);
+      }
+      map.replaceChildren(landmark,edges.childElementCount?edges:element('p','intel-muted',
+        copy('Aucun genre ou crédit commun renseigné.','No known shared genres or credits.')));
+    }
+    control.onchange=update;
+    graph.addEventListener('toggle',()=>{if(graph.open&&!map.childElementCount)update();});
+    graph.append(element('summary','',copy('Connexions entre artistes','Artist connections')),field(copy('Artiste de départ','Starting artist'),control),map);
+    content.append(graph);
   }
   function recommendations() {
     const home=$('intelligence-home');
@@ -287,7 +420,7 @@
     if (home.hidden) return;
     const state=profile(list);
     const hidden=new Set(options.hidden);
-    const suggestions=byScore(list.filter(track=>canonical(track.id)!==canonical(current)&&!hidden.has(canonical(track.id))),track=>relevance(state,track)
+    const suggestions=byScore(list.filter(track=>canonical(track.id)!==canonical(current)&&!hidden.has(canonical(track.id))),track=>relevance(state,track)-artistPenalty(options,track)
       + (hasListened(state,track)?0:options.discovery*3) + seeded(track.id,localDay(new Date())));
     const row=home.querySelector('.intel-recommendations');
     row.replaceChildren(...suggestions.slice(0,4).map(track=>{
@@ -304,20 +437,43 @@
       });
       hide.setAttribute('aria-label',copy('Masquer la suggestion ','Hide suggestion ')+track.title);
       wrapper.append(item,hide);
+      const explanation=element('details','intel-recommendation-explanation','');
+      explanation.append(element('summary','',copy('Pourquoi ce titre ?','Why this track?')),
+        element('p','intel-muted',reasons(track,state)+'. '+(hasListened(state,track)?
+          copy('Écoute enregistrée sur ce profil.','This profile has played it before.'):
+          copy('Aucune écoute enregistrée sur ce profil.','This profile has no recorded plays.'))));
+      wrapper.append(explanation);
+      const artist=loweredArtist(track);
+      if(artist&&!options.reduced.includes(artist)){
+        wrapper.append(button(copy('Moins de cet artiste','Less from this artist'),()=>{
+          const fresh=recommendationOptions();
+          save(recommendationKey,{...fresh,reduced:[artist,...fresh.reduced.filter(name=>name!==artist)].slice(0,100)});
+          recommendations();row.querySelector('button')?.focus();
+        }));
+      }
       return wrapper;
     }));
   }
   $('intelligence-home-more').onclick=()=>open('mixes');
-  window.addEventListener('spicify:premium-render',recommendations);
+  window.addEventListener('spicify:premium-render',({detail})=>{
+    const active=view==='intelligence'&&!detail.searching;
+    if(active===page.hidden){
+      page.hidden=!active;
+      page.closest('.collection').classList.toggle('intelligence-visible',active);
+      page.closest('.collection').setAttribute('aria-labelledby',active?'intelligence-title':'collection-title');
+      if(active)refresh();
+    }
+    recommendations();
+  });
   window.addEventListener('spicify:play-start',()=>{
     queueMicrotask(()=>{
       if(view==='home')recommendations();
-      if(dialog.open&&tab==='analysis')refresh();
+      if(!page.hidden&&tab==='analysis')refresh();
     });
   });
   window.addEventListener('spicify:clear-history',()=>queueMicrotask(()=>{
     recommendations();
-    if(dialog.open)refresh();
+    if(!page.hidden)refresh();
   }));
   recommendations();
 
@@ -366,10 +522,19 @@
       [copy('Mix quotidien','Daily mix'),rank(list,track=>relevance(state,track)+8*seeded(track.id,today))],
       [copy('Mix hebdomadaire','Weekly mix'),rank(list,track=>relevance(state,track)+9*seeded(track.id,week))],
       [copy('Titres oubliés','Forgotten tracks'),rank(old(30),track=>-Date.parse(getMetrics(state,track).last))],
-      [copy('Nouveautés de ma bibliothèque','Recently added'),rank(list.filter(track=>Number.isFinite(Date.parse(track.addedAt))),track=>Date.parse(track.addedAt))]
+      [copy('Nouveautés de ma bibliothèque','Recently added'),rank(list.filter(track=>Number.isFinite(Date.parse(track.addedAt))),track=>Date.parse(track.addedAt))],
+      [copy('Favoris oubliés','Forgotten favorites'),rank(old(30).filter(track=>state.liked.has(canonical(track.id)))),
+        copy('Favoris sans écoute depuis 30 jours','Favorites with no plays in 30 days')],
+      [copy('Mix rétro','Throwback mix'),rank(list.filter(track=>Number(track.year)>0&&Number(track.year)<=new Date().getFullYear()-10)),
+        copy('Sortis il y a au moins dix ans','Released at least ten years ago')],
+      [copy('Mix calme','Chill mix'),rank(list.filter(track=>bpm(track,analyses)>0&&bpm(track,analyses)<=95)),
+        copy('Tempo jusqu’à 95 BPM','Tempos up to 95 BPM')],
+      [copy('Mix énergie','Energy mix'),rank(list.filter(track=>bpm(track,analyses)>=125)),
+        copy('Tempo à partir de 125 BPM','Tempos from 125 BPM')]
     ];
     const grid=element('div','intel-grid','');
-    grid.append(...definitions.map(([title,items])=>mixCard(title,items)));
+    grid.append(...definitions.map(([title,items,reason])=>mixCard(title,items,items.length&&reason?
+      reason+' · '+number.format(items.length)+copy(' titre(s)',' track(s)'):undefined)));
     const filters=element('div','intel-filters','');
     const output=element('div','intel-grid intel-filter-output','');
     function addFilter(title, id, options, match) {
@@ -500,19 +665,27 @@
     const first=localDay(start), last=localDay(end);
     const catalogueById=new Map(tracks().map(track=>[canonical(track.id),track]));
     const hoursByDay=read('insight-hours',{});
-    const result={total:0,days:new Map(),hours:Array(24).fill(0),titles:new Map(),artists:new Map(),genres:new Map(),albums:new Map()};
+    const result={total:0,days:new Map(),hours:Array(24).fill(0),titles:new Map(),artists:new Map(),genres:new Map(),albums:new Map(),
+      firstTracks:new Map(),previousTracks:new Map(),firstArtists:new Map(),firstInPeriod:new Map()};
     function rank(map,id,label,seconds,plays) {
       if(!label)return;
       const item=map.get(id)||{label,seconds:0,plays:0};
       item.seconds+=seconds;item.plays+=plays;map.set(id,item);
     }
     for (const [day,entries] of Object.entries(loggedDays())) {
-      if(day<first||day>=last) continue;
+      if(day>=last)continue;
       for (const [id,row] of Object.entries(entries||{})){
         const seconds=amount(row.duration), plays=amount(row.plays);
         if(!seconds&&!plays)continue;
         const key=canonical(id), track=catalogueById.get(key);
         const artist=known(row.artist)||known(track?.artist);
+        if(!result.firstTracks.has(key)||day<result.firstTracks.get(key))result.firstTracks.set(key,day);
+        if(artist&&(!result.firstArtists.has(artist)||day<result.firstArtists.get(artist)))result.firstArtists.set(artist,day);
+        if(day<first){
+          if(!result.previousTracks.has(key)||day>result.previousTracks.get(key))result.previousTracks.set(key,day);
+          continue;
+        }
+        if(!result.firstInPeriod.has(key)||day<result.firstInPeriod.get(key))result.firstInPeriod.set(key,day);
         const title=known(row.title)||known(track?.title)||copy('Titre inconnu','Unknown track');
         const album=known(row.album)||known(track?.album);
         result.total+=seconds;
@@ -663,14 +836,26 @@
   function renderInsights() {
     const range=bounds(insightPeriod,insightPeriod.startsWith('last')?new Date():dateFrom(date)), data=report(range);
     const summary=element('div','intel-summary','');
+    const first=localDay(range.start), last=localDay(range.end);
+    const within=day=>day>=first&&day<last;
+    const discoveries=[...data.firstTracks.values()].filter(within).length;
+    const emerging=new Map([...data.artists].filter(([artist])=>within(data.firstArtists.get(artist))));
+    const rediscovered=new Map([...data.titles].filter(([id])=>data.previousTracks.has(id)&&
+      data.previousTracks.get(id)<=localDay(moveDay(dateFrom(data.firstInPeriod.get(id)),-30))));
+    const newFavorites=Object.values(favoriteDates).filter(value=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&
+      within(localDay(new Date(value)))).length;
     summary.append(metric(copy('Temps d’écoute','Listening time'),duration(data.total)),
       metric(copy('Titres distincts','Unique tracks'),number.format(data.titles.size)),
       metric(copy('Artistes distincts','Unique artists'),number.format(data.artists.size)),
       metric(copy('Albums distincts','Unique albums'),number.format(data.albums.size)),
-      metric(copy('Jours avec du temps écouté','Days with listening time'),number.format([...data.days.values()].filter(Boolean).length)));
+      metric(copy('Jours avec du temps écouté','Days with listening time'),number.format([...data.days.values()].filter(Boolean).length)),
+      metric(copy('Titres écoutés pour la première fois enregistrée','Tracks with a first recorded play'),number.format(discoveries)),
+      metric(copy('Favoris actuels ajoutés sur la période','Current favorites added in this period'),number.format(newFavorites)));
     const rankings=element('div','intel-rankings','');
     rankings.append(displayRanking(copy('Titres','Tracks'),data.titles),displayRanking(copy('Artistes','Artists'),data.artists),
-      displayRanking('Albums',data.albums),displayRanking(copy('Genres','Genres'),data.genres));
+      displayRanking('Albums',data.albums),displayRanking(copy('Genres','Genres'),data.genres),
+      displayRanking(copy('Nouveaux artistes dans ton historique','New artists in your history'),emerging),
+      displayRanking(copy('Titres réécoutés après 30 jours ou plus','Tracks revisited after at least 30 days'),rediscovered));
     content.append(toolbar(false,insightPeriod,range.start),element('p','intel-muted',labelRange(range)),
       summary,rankings,calendar(range,data),hourChart(data),trend(range,data));
   }
@@ -779,10 +964,22 @@
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     return bytes.buffer;
   }
+  function rememberAnalysis(track,output){
+    const id=canonical(track.id);
+    const records=getAnalysis();
+    delete records[id];
+    records[id]={...output,size:track.size||null};
+    localStorage.setItem(storagePrefix+'intelligence-audio',JSON.stringify(Object.fromEntries(Object.entries(records).slice(-600))));
+  }
   async function analyze(track) {
     analysisBusy=true;
     refresh();
     try{
+      const cloud=!track.local&&Number.isSafeInteger(track.size)&&track.size>0&&read('intelligence-cloud-analysis',false)&&
+        window.spicifyAudioAnalysisCloud?.();
+      const entry={track:track.id,size:track.size};
+      const cached=cloud?await cloud(entry).catch(()=>null):null;
+      if(cached?.analysis?.method===2){rememberAnalysis(track,cached.analysis);return;}
       const Context=window.OfflineAudioContext||window.webkitOfflineAudioContext;
       if(!Context)throw Error(copy('Analyse audio indisponible sur cet appareil.','Audio analysis is unavailable on this device.'));
       if(track.duration>30*60)throw Error(copy('L’analyse locale accepte les titres jusqu’à 30 min.','Local analysis supports tracks up to 30 minutes.'));
@@ -790,25 +987,26 @@
       const buffer=await context.decodeAudioData(await audioBytes(track));
       const length=Math.min(buffer.length,buffer.sampleRate*90);
       const channels=Array.from({length:Math.min(buffer.numberOfChannels,2)},(_,i)=>buffer.getChannelData(i).slice(0,length));
-      const worker=new Worker('./intelligence-worker.js?v=2');
+      const worker=new Worker('./intelligence-worker.js?v=3');
       let output;
       try{
         output=await new Promise((resolve,reject)=>{
           const timer=setTimeout(()=>reject(Error(copy('Délai d’analyse dépassé.','Analysis timed out.'))),15000);
           worker.onmessage=event=>{clearTimeout(timer);resolve(event.data);};
           worker.onerror=()=>{clearTimeout(timer);reject(Error(copy('Impossible d’analyser ce fichier.','Could not analyze this file.')));};
-          worker.postMessage({channels,rate:buffer.sampleRate},channels.map(channel=>channel.buffer));
+          worker.postMessage({channels,rate:buffer.sampleRate,completeChannels:buffer.numberOfChannels<=2},channels.map(channel=>channel.buffer));
         });
       }finally{worker.terminate();}
-      const id=canonical(track.id);
-      const records=getAnalysis();
-      delete records[id];
-      records[id]={...output,size:track.size||null};
-      localStorage.setItem(storagePrefix+'intelligence-audio',JSON.stringify(Object.fromEntries(Object.entries(records).slice(-600))));
+      const measurements={...output,method:2};
+      rememberAnalysis(track,measurements);
+      if(cloud&&read('intelligence-cloud-analysis',false)){
+        void cloud({...entry,measurements}).catch(()=>notice(copy('Analyse enregistrée sur cet appareil. Le cache Connect est indisponible.',
+          'Analysis saved on this device. The Connect cache is unavailable.')));
+      }
     }catch(error){notice(error.message||copy('Analyse impossible.','Analysis unavailable.'));}
     finally{
       analysisBusy=false;
-      if(dialog.open&&tab==='analysis')refresh();
+      if(!page.hidden&&tab==='analysis')refresh();
     }
   }
   function renderAnalysis() {
@@ -823,9 +1021,14 @@
     row.append(artwork(track),heading);
     const run=button(analysisBusy?copy('Analyse en cours…','Analyzing…'):copy('Analyser le titre','Analyze track'),()=>analyze(track),'intel-primary');
     run.disabled=analysisBusy;
-    content.append(row,run,element('p','intel-muted',copy(
-      'Le navigateur analyse jusqu’aux 90 premières secondes. Les résultats restent sur cet appareil.',
-      'Your browser analyzes up to the first 90 seconds. Results stay on this device.')));
+    const cloud=element('input','','');cloud.type='checkbox';
+    cloud.checked=Boolean(window.spicifyConnectActive&&read('intelligence-cloud-analysis',false)===true);
+    cloud.disabled=!window.spicifyConnectActive;
+    cloud.onchange=()=>save('intelligence-cloud-analysis',cloud.checked);
+    content.append(row,run,field(copy('Réutiliser les mesures via mon compte Connect','Reuse measurements through my Connect account'),cloud),
+      element('p','intel-muted',copy(
+        'Analyse des 90 premières secondes. Le cache Connect, facultatif, conserve uniquement les mesures des titres du catalogue.',
+        'Analyzes the first 90 seconds. The optional Connect cache stores only measurements for catalog tracks.')));
     const stats=element('div','intel-summary','');
     const saved=getAnalysis()[canonical(track.id)];
     const data=saved?.size===(track.size||null)?saved:null;
@@ -842,6 +1045,7 @@
         metric(copy('Crête mesurée','Sample peak'),level(data.peak,'dBFS')),
         metric(copy('Écart crête / RMS','Peak-to-RMS range'),level(data.crest,'dB')),
         metric(copy('Variation des niveaux actifs','Active level variation'),level(data.dynamicRange,'dB')),
+        metric(copy('Sonie intégrée de l’extrait (estimation)','Integrated sample loudness (estimate)'),level(data.lufs,'LUFS')),
         metric(copy('Centre spectral de l’extrait','Sample spectral centroid'),level(data.centroid,'Hz')),
         metric(copy('Extrait analysé','Sample analyzed'),duration(data.seconds)));
     }
@@ -855,5 +1059,6 @@
     if(tab==='wrapped')renderWrapped();
     if(tab==='analysis')renderAnalysis();
     if(tab==='explore')renderExplore();
+    if(tab==='dj')renderDj();
   }
 })();

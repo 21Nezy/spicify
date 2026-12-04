@@ -6,7 +6,7 @@
     title:'title',titre:'title',artist:'artist',artiste:'artist',album:'album',genre:'genre',
     year:'year',annee:'year',bpm:'bpm',duration:'duration',duree:'duration',
     key:'key',tonalite:'key',quality:'quality',qualite:'quality',is:'state',etat:'state',month:'month',mois:'month',
-    plays:'plays',ecoutes:'plays',added:'added',ajout:'added',lyrics:'lyrics',paroles:'lyrics'
+    plays:'plays',ecoutes:'plays',added:'added',ajout:'added',lyrics:'lyrics',paroles:'lyrics',mood:'mood',ambiance:'mood'
   };
   const naturalGenres=['hip hop','hip-hop','rap','jazz','rock','pop','classique','metal','reggae','soul','house','techno','blues','funk','r&b'];
   const stateValues={favorite:'favorite',favori:'favorite',downloaded:'downloaded',telecharge:'downloaded',
@@ -43,6 +43,8 @@
       if(['bpm','year','duration','plays','added'].includes(field))filter=numeric(value,field);
       else if(field==='state')filter=Object.hasOwn(stateValues,value)?{field,value:stateValues[value]}:null;
       else if(field==='quality')filter=levels.includes(value)?{field,value}:null;
+      else if(field==='mood')filter=['calm','calme','energy','energie'].includes(value)?
+        {field,value:value.startsWith('calm')?'calm':'energy'}:null;
       else if(field==='month')filter=/^(?:19|20)\d{2}-(0[1-9]|1[0-2])$/.test(value)?{field,value}:null;
       else if(value)filter={field,value};
       if(filter)filters.push(filter);else invalid.push(key);
@@ -70,12 +72,14 @@
       }else invalid.push('month');
     });
     recognize(/\b(?:similaires? a|similar to)\s+([^,]+)$/,(_match,value)=>filters.push({field:'similar',value:value.trim()}));
+    recognize(/\b(?:des |de la )?(?:musiques?|morceaux|titres|songs|tracks) (calmes?|energiques?|calm|energetic)(?: pour le soir| for the evening)?\b/g,
+      (_match,mood)=>filters.push({field:'mood',value:mood.startsWith('calm')?'calm':'energy'}));
     if(filters.some(item=>['year','bpm','state','similar'].includes(item.field))||order){
       text=text.replace(/\b(?:de la musique|des morceaux|des titres|des musiques|de morceaux|mes musiques|mes titres|songs|tracks|music|que je n['’]ai|avec un|avec une|with a|du|des)\b/g,' ');
       const term=text.trim();
       if(naturalGenres.includes(term)){filters.push({field:'genre',value:term});text='';}
     }
-    return {filters,terms:words(text).slice(0,10),order,invalid,personal:Boolean(order||filters.some(item=>['state','bpm','key','month','plays','added','lyrics'].includes(item.field)))};
+    return {filters,terms:words(text).slice(0,10),order,invalid,personal:Boolean(order||filters.some(item=>['state','bpm','key','month','plays','added','lyrics','mood'].includes(item.field)))};
   }
   function near(a,b){
     if(a.length<4||b.length<3||Math.abs(a.length-b.length)>1)return false;
@@ -163,6 +167,10 @@
         return plays(track.id)>0;
       }
       const analysis=context.analysis?.(track.id);
+      if(field==='mood'){
+        const tempo=present(track.bpm,analysis?.bpm);
+        return Boolean(tempo)&&(value==='calm'?tempo<=95:tempo>=125);
+      }
       if(field==='bpm')return matchesNumber(filter,present(track.bpm,analysis?.bpm));
       if(field==='year'||field==='duration')return matchesNumber(filter,present(track[field]));
       if(field==='key')return normalize(track.musicalKey||analysis?.key)===value;

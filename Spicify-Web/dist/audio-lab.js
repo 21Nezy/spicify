@@ -19,12 +19,11 @@
   }
   const set=(name,value)=>{const output=outputs.get(name);if(output.textContent!==value)output.textContent=value;};
   const dB=(value,scale=20)=>value>0?scale*Math.log10(value):null;
-  const lufs=power=>power>0?-0.691+10*Math.log10(power):null;
+  const {toLufs:lufs,absoluteGate,gatedLoudness,kWeighting}=window.spicifyLoudness;
   const format=(value,suffix)=>Number.isFinite(value)?value.toFixed(1)+' '+suffix:'—';
   const recent=[];
   // About one hour at 100 ms hops, with a bounded measurement history.
   const observedPower=[];
-  const absoluteGate=10**((-70+.691)/10);
   let clipCount=0, frame=0, lastDraw=0, lastIntegrated=0, meter, meterGraph, buildingMeter, wanted=false;
   let usingFallback=false;
   const reset=element('button','','');
@@ -59,26 +58,15 @@
       const now=performance.now();
       if(now-lastIntegrated>=700&&observedPower.length){
         lastIntegrated=now;
-        const threshold=observedPower.reduce((a,b)=>a+b,0)/observedPower.length*.1;
-        let sum=0,count=0;
-        for(const power of observedPower){if(power>=threshold){sum+=power;count++;}}
-        set('integrated',format(lufs(count?sum/count:0),'LUFS'));
+        set('integrated',format(gatedLoudness(observedPower),'LUFS'));
       }
     }
     if(recent.length>=30)set('short',format(lufs(mean(recent,'energy')),'LUFS'));
   };
   // ITU-R BS.1770 K-weighting coefficients at 48 kHz, transformed for the output sample rate.
   function kWeight(context,input){
-    const ratio=(48000-context.sampleRate)/(48000+context.sampleRate);
-    function remap([a,b,c]){
-      const r=ratio;
-      return [a+b*r+c*r*r,2*a*r+b*(1+r*r)+2*c*r,a*r*r+b*r+c];
-    }
-    const shelf=context.createIIRFilter(
-      remap([1.53512485958697,-2.69169618940638,1.19839281085285]),
-      remap([1,-1.69065929318241,.73248077421585])
-    );
-    const highpass=context.createIIRFilter(remap([1,-2,1]),remap([1,-1.99004745483398,.99007225036621]));
+    const [[shelfB,shelfA],[passB,passA]]=kWeighting(context.sampleRate);
+    const shelf=context.createIIRFilter(shelfB,shelfA), highpass=context.createIIRFilter(passB,passA);
     shelf.connect(highpass);
     return {shelf,highpass,input};
   }

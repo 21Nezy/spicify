@@ -31,6 +31,8 @@ test('Understands date, tempo and listening phrases without guessing missing dat
   assert.deepEqual(ids(search(tracks,'des morceaux avec un BPM supérieur à 120')),['a','e']);
   assert.deepEqual(ids(search(tracks,'des morceaux similaires à Cœur Bleu')),['b','e']);
   assert.deepEqual(ids(search(tracks,'des morceaux similaires à Artiste absent')),[]);
+  assert.deepEqual(ids(search(tracks,'des musiques calmes pour le soir',{analysis:id=>id==='b'?{bpm:83}:null})),['b']);
+  assert.deepEqual(ids(search(tracks,'ambiance:energie genre:jazz')),['a','e']);
   const context={plays:id=>({a:5,c:2}[id]||0),favorite:id=>id==='c',downloaded:id=>id==='d'};
   assert.deepEqual(ids(search(tracks,"des titres que je n’ai jamais écoutés",context)),['b','d','e']);
   assert.deepEqual(ids(search(tracks,'is:favorite rarement écoutés',context)),['c']);

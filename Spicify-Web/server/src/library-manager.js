@@ -558,6 +558,12 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   }));
   app.use('/api/admin/library',router);
  }
- return {setup,list,publicAvailable:cloud,media:safe(media)};
+ async function publishedAudioSize(id){
+  const record=await one(id);
+  if(record?.archived||record?.deleting||record?.published===false)return null;
+  if(record?.managed)return record.size??null;
+  return db.prepare('SELECT size FROM tracks WHERE id=?').get(id)?.size??null;
+ }
+ return {setup,list,publishedAudioSize,publicAvailable:cloud,media:safe(media)};
 }
 module.exports=libraryManager;

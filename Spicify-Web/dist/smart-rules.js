@@ -11,7 +11,8 @@
       const clauses=input.split('\n').map(line=>line.trim()).filter(Boolean);
       if(clauses.length>6||clauses.some(clause=>{
         const parsed=search.parse(clause);
-        return parsed.invalid.length||!parsed.filters.length&&!parsed.terms.length&&!parsed.order;
+        return parsed.invalid.length||parsed.filters.some(filter=>filter.field==='lyrics')||
+          !parsed.filters.length&&!parsed.terms.length&&!parsed.order;
       }))return null;
       config[key]=clauses.join('\n');
     }

@@ -135,7 +135,7 @@ function safeMaps(doc){
  return doc;
 }
 
-module.exports=function mountConnect(app,express,{db,publicMode,publicTracks,socialAdmin={}}){
+module.exports=function mountConnect(app,express,{db,publicMode,publicTracks,publishedAudioSize,socialAdmin={}}){
  const url=process.env.SPICIFY_DATABASE_URL;
  let site;
  try{const parsed=new URL(process.env.SPICIFY_CONNECT_ORIGIN||process.env.SPICIFY_PUBLIC_ORIGIN);if(parsed.protocol==='https:')site=parsed;}catch{}
@@ -375,6 +375,36 @@ module.exports=function mountConnect(app,express,{db,publicMode,publicTracks,soc
   standardHeaders:false,legacyHeaders:false,validate:{xForwardedForHeader:false},
   handler:(req,res)=>res.status(429).json({error:'Trop de tentatives. Réessaie plus tard.'})});
  router.get('/status',(req,res)=>res.json({enabled,cloud:Boolean(pool),emailReady}));
+ const analysisLimit=rateLimit({windowMs:60000,limit:160,keyGenerator:()=> 'audio-analysis',standardHeaders:false,legacyHeaders:false,
+  message:{error:'Trop de demandes d’analyse. Réessaie dans un instant.'}});
+ router.post('/audio-analysis',analysisLimit,wrap(async(req,res)=>{
+  const input=req.body||{};
+  if(!/^Bearer [\da-f-]{36}\.[A-Za-z0-9_-]{43}$/i.test(req.get('authorization')||''))throw error(401,'Connecte-toi à Spicify Connect.');
+  if(!idOk(input.track)||!Number.isSafeInteger(input.size)||input.size<1)throw error(400,'Référence audio invalide.');
+  const validSize=publishedAudioSize?await publishedAudioSize(input.track):null;
+  const analysis=await authenticate(req,doc=>{
+   if(validSize!==input.size)throw error(404,'Titre indisponible dans le catalogue.');
+   const records=Array.isArray(doc.audioAnalysis)?doc.audioAnalysis:[];
+   if(input.measurements===undefined)return records.find(record=>record.track===input.track&&record.size===validSize)?.measurements||null;
+   const source=input.measurements;
+   if(!source||source.method!==2||!Number.isFinite(source.seconds)||source.seconds<=0||source.seconds>90)
+    throw error(400,'Mesures audio invalides.');
+   const bounds={rms:[-240,30],peak:[-240,30],crest:[0,120],dynamicRange:[0,120],centroid:[0,24000],bpm:[35,300],lufs:[-70,30]};
+   const measurements={method:2,seconds:source.seconds,...Object.fromEntries(Object.entries(bounds).map(([field,[min,max]])=>{
+    const value=source[field];
+    if(value===undefined||value===null)return [field,null];
+    if(!Number.isFinite(value)||value<min||value>max)throw error(400,'Mesures audio invalides.');
+    return [field,Number(value.toFixed(3))];
+   }))};
+   if(source.key!==undefined&&source.key!==null){
+    if(typeof source.key!=='string'||!/^[A-G]#? (?:major|minor)$/.test(source.key))throw error(400,'Tonalité invalide.');
+    measurements.key=source.key;
+   }
+   doc.audioAnalysis=[{track:input.track,size:validSize,measurements},...records.filter(record=>record.track!==input.track)].slice(0,120);
+   return measurements;
+  });
+  res.json({analysis});
+ }));
  router.post('/register',authLimit,wrap(async(req,res)=>{
   if(registrationMode==='closed')throw error(403,'Les inscriptions sont fermées.');
   if(registrationMode==='invite'){

@@ -85,7 +85,9 @@
     const result=Object.create(null);
     for(const [id,data] of [...Object.entries(incoming||{}),...Object.entries(current||{})].slice(0,1200)){
       if(!/^[\w-]{1,120}$/.test(id)||!data||!Number.isFinite(data.seconds)||data.seconds<0||data.seconds>90)continue;
-      result[id]=Object.fromEntries(['size','rms','peak','crest','seconds','bpm'].map(key=>[key,Number.isFinite(data[key])?data[key]:null]));
+      result[id]=Object.fromEntries(['size','rms','peak','crest','seconds','bpm','dynamicRange','centroid','lufs'].map(key=>[key,Number.isFinite(data[key])?data[key]:null]));
+      if(typeof data.key==='string'&&/^[A-G]#? (?:major|minor)$/.test(data.key))result[id].key=data.key;
+      if(data.method===2)result[id].method=2;
     }
     return Object.fromEntries(Object.entries(result).slice(-600));
   }

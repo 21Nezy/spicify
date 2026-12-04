@@ -32,7 +32,8 @@ test('Social profiles are private by default and relationships require consent'+
   const server=app.listen(0,'127.0.0.1');
   await once(server,'listening');
   if(publicMode)process.env.SPICIFY_CONNECT_ORIGIN='https://127.0.0.1:'+server.address().port;
-  mount(app,express,{db,publicMode,publicTracks:async()=>[catalogTrack],socialAdmin});
+  mount(app,express,{db,publicMode,publicTracks:async()=>[catalogTrack],
+    publishedAudioSize:async id=>id===catalogTrack.id?123456:null,socialAdmin});
   const post=async(route,body={},token)=>{
     const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/connect/'+route,{
       method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),
@@ -49,6 +50,16 @@ test('Social profiles are private by default and relationships require consent'+
     const bob=await register('bob-test');
     const outsider=await register('outside-test');
     assert.ok(alice&&bob&&outsider);
+    const ref={track:catalogTrack.id,size:123456};
+    const measurements={method:2,seconds:18,rms:-16,centroid:530,bpm:140,key:'C minor'};
+    assert.equal((await post('audio-analysis',ref)).status,401);
+    assert.equal((await post('audio-analysis',{...ref,size:123455,measurements},alice)).status,404);
+    assert.equal((await post('audio-analysis',{...ref,measurements:{...measurements,bpm:500}},alice)).status,400);
+    assert.equal((await post('audio-analysis',{...ref,measurements},alice)).status,200);
+    const connected=await post('login',{username:'alice-test',password:'A long fixture password 123!',deviceName:'Mobile fixture'});
+    assert.equal((await post('audio-analysis',ref,connected.data.token)).data.analysis.key,'C minor');
+    assert.equal((await post('audio-analysis',ref,bob)).data.analysis,null);
+    assert.equal((await post('sync',{revision:-1},alice)).data.state.audioAnalysis,undefined);
     assert.equal((await post('social/me')).status,401);
     assert.equal((await find(alice,'bob-test')).status,404);
     assert.equal((await action(alice,'bob-test','request')).status,404);

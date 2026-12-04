@@ -1,15 +1,6 @@
-#intelligence-dialog {
-  width: min(940px, calc(100vw - 32px));
-  max-height: min(88dvh, 960px);
-  overflow: auto;
-  padding: clamp(14px, 3vw, 32px);
-  border: 1px solid #484354;
-  border-radius: 20px;
-  background: #19171f;
-  color: #f7f2ff;
-}
-#intelligence-dialog::backdrop { background: #100d18b8; backdrop-filter: blur(7px); }
-#intelligence-dialog :is(h2,h3,p) { margin: 0; }
+#intelligence-page { padding: clamp(14px, 3vw, 32px); color: var(--text, #f7f2ff); }
+.collection.intelligence-visible > :not(#intelligence-page) { display: none; }
+#intelligence-page :is(h1,h2,h3,p) { margin: 0; }
 .intel-heading, .intel-nav, .intel-toolbar, .intel-actions, .intel-wrapped-actions {
   display: flex;
   flex-wrap: wrap;
@@ -17,16 +8,16 @@
   gap: 10px;
 }
 .intel-heading { justify-content: space-between; }
-#intelligence-dialog button, .intel-heading button {
+#intelligence-page button, .intel-heading button {
   border: 1px solid #565063;
   border-radius: 10px;
   padding: .55rem .85rem;
   background: #2a2634;
   color: inherit;
 }
-#intelligence-dialog button:hover:not(:disabled), .intel-heading button:hover { background: #362e44; }
-#intelligence-dialog button:disabled { opacity: .53; cursor: default; }
-#intelligence-dialog button[aria-pressed=true], #intelligence-dialog .intel-primary {
+#intelligence-page button:hover:not(:disabled), .intel-heading button:hover { background: #362e44; }
+#intelligence-page button:disabled { opacity: .53; cursor: default; }
+#intelligence-page button[aria-pressed=true], #intelligence-page .intel-primary {
   border-color: #e3cbff;
   background: #e3cbff;
   color: #241834;
@@ -43,8 +34,8 @@
 .intel-recommendation-item{min-width:0;display:grid;align-content:start;gap:3px}
 .intel-recommendation-item > button:last-child{justify-self:end;font-size:.78rem;color:var(--muted)}
 .intel-recommendation-item > .intel-suggestion{width:100%;text-align:start}
-#intelligence-dialog [data-intelligence=explore]{min-height:36px}
-#intelligence-home .intel-suggestion, #intelligence-dialog .intel-mix, .intel-analysis-track {
+#intelligence-page [data-intelligence=explore]{min-height:36px}
+#intelligence-home .intel-suggestion, #intelligence-page .intel-mix, .intel-analysis-track {
   display: flex;
   align-items: center;
   width: 100%;
@@ -75,6 +66,15 @@
 .intel-filter, .intel-rule { display: grid; align-content: start; gap: 6px; min-width: 0; }
 .intel-edit { justify-self: start; }
 .intel-field { display: grid; gap: 5px; font-size: .88rem; }
+.intel-field[hidden] { display: none; }
+.intel-artist-graph { margin-block: 1.25rem; padding: 1rem; border: 1px solid #473e51; border-radius: 12px; }
+.intel-artist-graph summary { cursor: pointer; font-weight: 650; }
+.intel-artist-graph .intel-field { margin-block: .75rem; }
+.intel-graph-map { display: grid; grid-template-columns: max-content minmax(0,1fr); align-items: start; gap: 1rem; }
+.intel-graph-anchor { max-width: min(30vw,12rem); overflow-wrap: anywhere; }
+.intel-graph-edges { list-style: none; padding-inline-start: 1rem; margin: 0; border-inline-start: 1px solid #5b5068; }
+.intel-graph-edges li { position: relative; display: grid; justify-items: start; gap: .25rem; margin-block-end: .6rem; }
+.intel-graph-edges li::before { content: ''; position: absolute; inset-inline-start: -1rem; top: 1rem; width: 1rem; border-block-start: 1px solid #5b5068; }
 .intel-field :is(input, select) { width: 100%; min-width: 0; padding: 8px; border: 1px solid #5b5068; border-radius: 8px; color-scheme: dark; background: #24202c; color: inherit; }
 .intel-form { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 165px),1fr)); gap: 12px; padding: 14px; background: #241e2d; border-radius: 12px; }
 .intel-form .intel-actions { grid-column: 1/-1; }

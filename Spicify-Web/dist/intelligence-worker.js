@@ -1,4 +1,6 @@
-self.onmessage = ({data:{channels,rate}}) => {
+importScripts('./audio-loudness.js?v=1');
+
+self.onmessage = ({data:{channels,rate,completeChannels=true}}) => {
   const samples=channels[0].length;
   const frameSize=Math.max(1,Math.round(rate/100));
   const rmsLow=[], rmsHigh=[], active=[];
@@ -31,9 +33,36 @@ self.onmessage = ({data:{channels,rate}}) => {
   const db=value=>value>0?20*Math.log10(value):null;
   active.sort((a,b)=>a-b);
   const dynamicRange=active.length>100?db(active[Math.floor(active.length*.95)]/active[Math.floor(active.length*.1)]):null;
-  self.postMessage({rms:db(rms),peak:db(peak),crest:rms>0?db(peak/rms):null,dynamicRange,
+  const lufs=completeChannels?measureLoudness(channels,rate,samples):null;
+  self.postMessage({rms:db(rms),peak:db(peak),crest:rms>0?db(peak/rms):null,dynamicRange,lufs,
     seconds:samples/rate,bpm:estimateTempo(rmsLow,rmsHigh,rate/frameSize),...analyzeSpectrum(channels,rate,samples)});
 };
+
+function filterSample([b,a],state,input){
+  const output=(b[0]*input+state[0])/a[0];
+  state[0]=b[1]*input-a[1]*output+state[1];
+  state[1]=b[2]*input-a[2]*output;
+  return output;
+}
+
+function measureLoudness(channels,rate,samples){
+  const {kWeighting,gatedLoudness}=self.spicifyLoudness;
+  const [shelf,highpass]=kWeighting(rate);
+  const states=channels.map(()=>[[0,0],[0,0]]);
+  const energies=[0], boundaries=[0];
+  let sum=0, hop=1, boundary=Math.round(rate/10);
+  for(let i=0;i<samples;i++){
+    for(let n=0;n<channels.length;n++){
+      const sample=filterSample(highpass,states[n][1],filterSample(shelf,states[n][0],channels[n][i]));
+      sum+=sample*sample;
+    }
+    if(i+1===boundary){
+      energies.push(sum);boundaries.push(boundary);
+      boundary=Math.round(++hop*rate/10);
+    }
+  }
+  return gatedLoudness(energies.slice(4).map((energy,index)=>(energy-energies[index])/(boundaries[index+4]-boundaries[index])));
+}
 
 function transform(real,imaginary) {
   const size=real.length;

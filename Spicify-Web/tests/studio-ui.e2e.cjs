@@ -298,13 +298,48 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    return {wrong,correct};
  });
  assert.deepEqual(lyricSearch,{wrong:0,correct:true});
- const radio=await run(()=>{
+ const measurements=await run(async()=>{
+   const track=tracks()[0];
+   $('open-intelligence').click();
+   document.querySelector('[data-intelligence=analysis]').click();
+   $('intelligence-content').querySelector('.intel-primary').click();
+   let record;
+   for(let i=0;i<80;i++){
+     record=read('intelligence-audio',{})[track.id];
+     if(record)break;
+     await new Promise(resolve=>setTimeout(resolve,50));
+   }
+   $('close-intelligence').click();
+   return record;
+ });
+ assert.ok(measurements?.seconds>=9&&Number.isFinite(measurements.lufs),JSON.stringify(measurements));
+ const radio=await run(async()=>{
    const original=catalogue, first=tracks()[0];
    catalogue=[
-     {...first,id:'radio-seed',artist:'Artiste radio',title:'Graine',genre:'Jazz',year:2013},
-     {...first,id:'radio-answer',artist:'Artiste radio',title:'Titre lié',genre:'Jazz',year:2017},
-     {...first,id:'radio-other',artist:'Autre artiste',title:'Autre titre',genre:'Rock',year:1994}
+     {...first,id:'radio-seed',artist:'Artiste radio',artists:[],title:'Graine',genre:'Jazz',year:2013,bpm:140},
+     {...first,id:'radio-answer',artist:'Artiste radio',artists:[],title:'Titre lié',genre:'Jazz',year:2017,bpm:130},
+     {...first,id:'radio-other',artist:'Autre artiste',artists:[],title:'Autre titre',genre:'Rock',year:1994,bpm:80},
+     {...first,id:'graph-track',artist:'Autre jazz',artists:[],title:'Autre jazz',genre:'Jazz',year:1994,bpm:82}
    ];
+   $('open-intelligence').click();
+   const mixContent=$('intelligence-content');
+   [...mixContent.querySelectorAll('button')].find(item=>item.textContent==='Nouvelle règle').click();
+   const form=mixContent.querySelector('form');
+   form.elements.namedItem('name').value='Jazz 2017';
+   form.elements.namedItem('include').value='genre:jazz\nyear:2017';
+   form.requestSubmit();
+   const ruleSaved=read('intelligence-rules',[]).find(rule=>rule.name==='Jazz 2017');
+   const card=[...mixContent.querySelectorAll('.intel-rule button')].find(item=>item.textContent.includes('Jazz 2017'));
+   card.click();
+   const worked=selectedMix.ids.length===1&&selectedMix.ids[0]==='radio-answer';
+   $('open-intelligence').click();
+   document.querySelector('[data-intelligence=dj]').click();
+   const [mode,target]=$('intelligence-content').querySelectorAll('select');
+   mode.value='rule';mode.dispatchEvent(new Event('change'));
+   target.value=ruleSaved?.id;target.dispatchEvent(new Event('change'));
+   const dj=window.spicifyIntelligence.djNext(catalogue,'radio-seed')?.id==='radio-answer';
+   mode.value='calm';mode.dispatchEvent(new Event('change'));
+   const calm=['radio-other','graph-track'].includes(window.spicifyIntelligence.djNext(catalogue,'radio-seed')?.id);
    $('open-intelligence').click();
    document.querySelector('[data-intelligence=explore]').click();
    const explored=$('intelligence-content').textContent.includes('Décennies');
@@ -312,13 +347,19 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    toggle.click();
    const optedOut=read('recommendation-options',{}).enabled===false;
    $('intelligence-content').querySelector('input[type=checkbox]').click();
+   const graph=$('intelligence-content').querySelector('.intel-artist-graph');
+   graph.open=true;
+   const anchor=graph.querySelector('select');
+   anchor.value=[...anchor.options].find(option=>option.textContent==='Artiste radio').value;
+   anchor.dispatchEvent(new Event('change'));
+   const connected=graph.querySelector('.intel-graph-edges').textContent.includes('Autre jazz');
    window.spicifyIntelligence.radio('Graine',[catalogue[0]]);
-   const related=selectedMix.ids.length===1&&selectedMix.ids[0]==='radio-answer';
+   const related=selectedMix.ids.includes('radio-answer')&&!selectedMix.ids.includes('radio-other');
    const reason=document.querySelector('.radio-reason')?.textContent.includes('Artiste');
    catalogue=original;view='all';render();
-   return {explored,related,reason,optedOut};
+   return {explored,related,reason,optedOut,worked,dj,calm,connected};
  });
- assert.deepEqual(radio,{explored:true,related:true,reason:true,optedOut:true});
+ assert.deepEqual(radio,{explored:true,related:true,reason:true,optedOut:true,worked:true,dj:true,calm:true,connected:true});
  assert.deepEqual(errors,[]);
  console.log({desktop:layout,mobile:result,profiles,visual,controls,cover,details,sizes,largeLibrary,pauseResume:50,pwaCache:cached});
 })().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});

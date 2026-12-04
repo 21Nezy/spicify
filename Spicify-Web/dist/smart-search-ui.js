@@ -35,6 +35,9 @@
     wrapper.append(select);grid.append(wrapper);controls.set(key,select);
   }
   options('quality',local('Format','Format'),[['lossless',local('Sans perte','Lossless')],['flac','FLAC'],['alac','ALAC'],['mp3','MP3'],['aac','AAC'],['opus','Opus']]);
+  options('mood',local('Ambiance par tempo','Mood by tempo'),[
+    ['calm',local('Tempo lent','Slower tempo')],['energy',local('Tempo rapide','Faster tempo')]
+  ]);
   options('is',local('Bibliothèque','Library'),[
     ['favorite',local('Favoris','Favorites')],['downloaded',local('Téléchargés','Downloaded')],
     ['unplayed',local('Sans écoute enregistrée','No recorded plays')],['played',local('Déjà écoutés','Previously played')]
@@ -91,6 +94,9 @@
     }
     if(parsed.filters.some(item=>item.field==='similar')){
       empty.textContent=local('Similarité basée sur les genres renseignés.','Similarity uses available genre tags.');return;
+    }
+    if(parsed.filters.some(item=>item.field==='mood')){
+      empty.textContent=local('Ambiance estimée à partir du tempo disponible.','Mood estimated from available tempo.');return;
     }
     empty.textContent='';
   }

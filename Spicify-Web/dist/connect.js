@@ -161,6 +161,15 @@
     if(!response.ok)throw Object.assign(Error(result.error||'Spicify Connect est indisponible.'),{status:response.status});
     return result;
   }
+  window.spicifyAudioAnalysisCloud=()=>{
+    const credentials=session;
+    if(!credentials)return null;
+    return async entry=>{
+      if(credentials!==session)return null;
+      const result=await request('audio-analysis',entry,credentials);
+      return credentials===session?result:null;
+    };
+  };
   function localCopy(){
     return {favorites:[...favorites],playlists,history,settings:{...settings},position:lastPosition,queue:[...queue],studio:localStudio()};
   }

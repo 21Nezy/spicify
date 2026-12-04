@@ -207,7 +207,7 @@ let searchLibrary, searchQuery, searchResults;
 function smartSearchContext(library,query){
   const canonical=id=>String(id).replace(/^offline-/,'');
   const downloads=new Set(library.filter(track=>track.id.startsWith('offline-')).map(track=>canonical(track.id)));
-  const analyzed=query.filters.some(item=>['bpm','key'].includes(item.field))?read('intelligence-audio',{}):{};
+  const analyzed=query.filters.some(item=>['bpm','key','mood'].includes(item.field))?read('intelligence-audio',{}):{};
   const size=new Map(library.map(track=>[track.id,track.size||null]));
   const recent=new Set(history);
   const month=query.filters.find(item=>item.field==='month')?.value;
@@ -544,7 +544,7 @@ function render() {
   const collection = searching ? 'query:'+$('search').value.trim() : selectedMix || view+':'+(groupSelection?.name||'')+':'+terms.join(' ');
   const resetScroll = visibleCollection!==collection;
   visibleCollection=collection;
-  const showRows = !(groupList || view==='home'&&!searching);
+  const showRows = !(groupList || ['home','intelligence'].includes(view)&&!searching);
   trackWindow.update(showRows ? filteredRows.length : 0,index=>makeTrackRow(filteredRows[index],index,list,manualCollection,canReorder,order,persistOrder),resetScroll);
   if (!filteredRows.length && !groupList) {
     const message = searching || terms.length ? t('Aucun résultat.') : {
