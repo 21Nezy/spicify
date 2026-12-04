@@ -1,5 +1,5 @@
-module.exports = ({router, wrap, authenticate, storage, middleware, error, publicTracks}) => {
-  const {query, accounts} = storage;
+module.exports = ({router, wrap, authenticate, storage, middleware, error, publicTracks, admin}) => {
+  const {query, accounts, pausedExpression} = storage;
   const handle = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{2,35}$/i.test(value)
     ? value.toLowerCase() : '';
   const photo=(value,limit)=>value===null||typeof value==='string'&&value.length<=limit&&
@@ -11,10 +11,15 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
   };
   const settings = doc => ({...publicCard(doc.username,doc), discoverable:doc.social?.discoverable===true,
     shareActivity:doc.social?.shareActivity===true, privateSession:doc.social?.privateSession===true,
-    blend:doc.social?.blend===true});
+    blend:doc.social?.blend===true, paused:doc.social?.paused===true,
+    featured:Array.isArray(doc.social?.featured)?doc.social.featured:[], showStats:doc.social?.showStats===true});
   const document = row => typeof row.data==='string' ? JSON.parse(row.data) : row.data;
+  const restriction='SELECT decision FROM spicify_social_moderation_log WHERE target=';
+  const latest=' ORDER BY created DESC LIMIT 1';
+  const restricted=async id=>(await query(restriction+'?'+latest,[id])).rows[0]?.decision==='restricted';
   const stateFor = (row, viewer) => {
     if(!row)return 'none';
+    if(row.restricted)return 'unavailable';
     const ownsBlock = viewer===row.a ? row.block_a : row.block_b;
     if(ownsBlock)return 'blocked';
     if(row.block_a||row.block_b)return 'unavailable';
@@ -22,12 +27,17 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
   };
   const pair = (first,second) => [first,second].sort();
   async function relation(first,second) {
+    const disabled=(await query(`SELECT 1 FROM ${accounts} u WHERE u.id IN (?,?) AND
+      ((${pausedExpression}) OR (${restriction}u.id${latest})='restricted') LIMIT 1`,[first,second])).rows[0];
+    if(disabled)return {restricted:true};
     return (await query('SELECT * FROM spicify_social_pairs WHERE a=? AND b=?',pair(first,second))).rows[0];
   }
   async function list(viewer) {
     const {rows}=await query(`SELECT p.*,u.username,u.data FROM spicify_social_pairs p
       JOIN ${accounts} u ON u.id=CASE WHEN p.a=? THEN p.b ELSE p.a END
       WHERE (p.a=? OR p.b=?) AND (p.state<>'none' OR (p.a=? AND p.block_a=1) OR (p.b=? AND p.block_b=1))
+      AND COALESCE((${restriction}u.id${latest}),'restored')<>'restricted'
+      AND NOT COALESCE((${pausedExpression}),false)
       ORDER BY p.updated DESC LIMIT 200`,[viewer,viewer,viewer,viewer,viewer]);
     const friends=rows.flatMap(row=>{
       const state=stateFor(row,viewer);
@@ -57,20 +67,38 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
   }
   const mount=(route,handler)=>router.post('/social/'+route,middleware,wrap(async(req,res)=>{
     res.set('Cache-Control','no-store');
+    const viewer=await authenticate(req,(doc,device,now,id)=>({id,paused:doc.social?.paused===true}));
+    if(await restricted(viewer.id))throw error(403,'Les fonctions sociales de ce compte sont suspendues.');
+    if(viewer.paused&&route!=='me'&&route!=='profile')throw error(403,'Réactive les fonctions sociales pour utiliser cette option.');
     res.json(await handler(req));
   }));
-  require('./social-playlists')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
-  require('./social-jam')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
+  const shared=require('./social-playlists')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
+  const jam=require('./social-jam')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
+  mount('notifications',async req=>{
+    const viewer=await authenticate(req,(doc,device,now,id)=>({id,handle:doc.username}));
+    const [requests,playlists,jams]=await Promise.all([
+      query(`SELECT p.updated,u.username FROM spicify_social_pairs p JOIN ${accounts} u ON u.id=p.sender
+        WHERE (p.a=? OR p.b=?) AND p.sender<>? AND p.state='pending' AND p.block_a=0 AND p.block_b=0
+        AND COALESCE((${restriction}u.id${latest}),'restored')<>'restricted'
+        AND NOT COALESCE((${pausedExpression}),false)
+        ORDER BY p.updated DESC LIMIT 50`,[viewer.id,viewer.id,viewer.id]),shared.list(viewer),jam.list(viewer)
+    ]);
+    return {handle:viewer.handle,notifications:[
+      ...requests.rows.map(row=>({type:'friend',id:row.username+'-'+row.updated,label:row.username})),
+      ...playlists.filter(item=>item.invited).map(item=>({type:'playlist',id:item.id+'-'+item.invitedAt,label:item.name})),
+      ...jams.filter(item=>item.role==='invited').map(item=>({type:'jam',id:item.id+'-'+item.invitedAt,label:item.host}))
+    ]};
+  });
   mount('me',async req=>{
     const current=await authenticate(req,(doc,device,now,id)=>({profile:settings(doc),id}));
-    return {profile:current.profile,relationships:await list(current.id)};
+    return {profile:current.profile,relationships:current.profile.paused?[]:await list(current.id)};
   });
-  mount('profile',req=>authenticate(req,doc=>{
+  mount('profile',async req=>{
     const value=req.body||{};
     if(typeof value.bio!=='string'||value.bio.length>240||typeof value.discoverable!=='boolean'||
       typeof value.color!=='string'||!/^#[0-9a-f]{6}$/i.test(value.color))
       throw error(400,'Profil social invalide.');
-    for(const key of ['shareActivity','privateSession','blend']){
+    for(const key of ['shareActivity','privateSession','blend','paused','showStats']){
       if(Object.hasOwn(value,key)&&typeof value[key]!=='boolean')throw error(400,'Visibilité de l’activité invalide.');
     }
     const images={};
@@ -79,20 +107,40 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
       if(!photo(value[key],limit))throw error(400,'Image de profil invalide.');
       images[key]=value[key];
     }
-    doc.social={...doc.social,bio:value.bio.trim(),color:value.color,discoverable:value.discoverable,
-      shareActivity:value.shareActivity??(doc.social?.shareActivity===true),
-      privateSession:value.privateSession??(doc.social?.privateSession===true),blend:value.blend??(doc.social?.blend===true),...images};
-    return {profile:settings(doc)};
-  }));
+    let featured;
+    if(Object.hasOwn(value,'featured')){
+      if(!Array.isArray(value.featured)||value.featured.length>3||new Set(value.featured).size!==value.featured.length||
+        value.featured.some(id=>typeof id!=='string'||id.length>120))throw error(400,'Sélection de profil invalide.');
+      if(value.featured.length){
+        if(!publicTracks)throw error(503,'Le catalogue partagé est indisponible.');
+        const published=new Set((await publicTracks()).map(track=>track.id));
+        if(value.featured.some(id=>!published.has(id)))throw error(400,'Seuls les titres du catalogue peuvent être mis en avant.');
+      }
+      featured=value.featured;
+    }
+    return authenticate(req,doc=>{
+      doc.social={...doc.social,bio:value.bio.trim(),color:value.color,discoverable:value.discoverable,
+        shareActivity:value.shareActivity??(doc.social?.shareActivity===true),
+        privateSession:value.privateSession??(doc.social?.privateSession===true),blend:value.blend??(doc.social?.blend===true),
+        paused:value.paused??(doc.social?.paused===true),showStats:value.showStats??(doc.social?.showStats===true),
+        featured:featured??doc.social?.featured??[],...images};
+      return {profile:settings(doc)};
+    });
+  });
   async function participants(req) {
     const account=await authenticate(req,(doc,device,now,id)=>({id,doc:{social:doc.social,state:doc.state}}));
     const viewer=account.id;
     const username=handle(req.body?.handle);
     if(!username)throw error(400,'Saisis un pseudonyme exact.');
     const target=(await query(`SELECT id,username,data FROM ${accounts} WHERE username=?`,[username])).rows[0];
-    if(!target||target.id===viewer)throw error(404,'Profil introuvable.');
+    if(!target||target.id===viewer||document(target).social?.paused||await restricted(target.id))throw error(404,'Profil introuvable.');
     return {viewer,target,own:account.doc};
   }
+  require('./social-moderation')({mount,query,accounts,participants,error,admin,mayReport:async(viewer,target)=>{
+    const state=stateFor(await relation(viewer,target.id),viewer);
+    return ['incoming','outgoing','friends','blocked'].includes(state)||
+      state==='none'&&document(target).social?.discoverable===true;
+  }});
   mount('blend',async req=>{
     const {viewer,target,own}=await participants(req);
     const other=document(target);
@@ -135,7 +183,21 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
     const doc=document(target);
     if(['blocked','unavailable'].includes(state)||state==='none'&&doc.social?.discoverable!==true)
       throw error(404,'Profil introuvable.');
-    return {profile:state==='friends'?publicCard(target.username,doc):{handle:target.username,name:target.username},state};
+    const profile=state==='friends'?publicCard(target.username,doc):{handle:target.username,name:target.username};
+    if(state==='friends'&&publicTracks&&(doc.social?.showStats||doc.social?.featured?.length)){
+      const catalogue=new Map((await publicTracks()).map(item=>[item.id,item]));
+      profile.featured=(doc.social.featured||[]).flatMap(id=>{
+        const track=catalogue.get(id);
+        return track?[{id,title:track.title,album:track.album,artist:track.artist}]:[];
+      });
+      if(doc.social.showStats){
+        const count=refs=>new Set(refs.map(ref=>ref?.id).filter(id=>catalogue.has(id))).size;
+        profile.stats={favorites:count(Object.values(doc.state?.favorites||{})),
+          recent:count(Object.values(doc.state?.history||{}).map(entry=>entry.track))};
+      }
+      if(stateFor(await relation(viewer,target.id),viewer)!=='friends')throw error(404,'Profil introuvable.');
+    }
+    return {profile,state};
   });
   mount('relationship',async req=>{
     const {viewer,target}=await participants(req);

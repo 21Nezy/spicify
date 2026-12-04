@@ -17,7 +17,7 @@
     return result;
   }
   let activeSection='overview',groupKey='artist';
-  const tabs=[['overview','Vue d’ensemble'],['import','Importation'],['catalogue','Catalogue'],['artist','Artistes'],['album','Albums'],['genre','Genres'],['duplicates','Doublons'],['storage','Stockage'],['trash','Corbeille'],['settings','Paramètres']];
+  const tabs=[['overview','Vue d’ensemble'],['import','Importation'],['catalogue','Catalogue'],['artist','Artistes'],['album','Albums'],['genre','Genres'],['duplicates','Doublons'],['storage','Stockage'],['trash','Corbeille'],['settings','Paramètres'],['social','Modération']];
   const groupTypes=new Set(['artist','album','genre']);
   function activate(key){
     activeSection=key;
@@ -25,6 +25,7 @@
     for(const item of body.querySelectorAll('[data-library-section]'))item.hidden=item.dataset.librarySection!==section;
     for(const option of $('library-tabs').children)option.setAttribute('aria-pressed',String(option.dataset.section===key));
     if(section==='groups'){groupKey=key;drawGroups();}
+    if(section==='social')void drawReports();
     if(section==='catalogue'){
       page=0;
       visibility.value=key==='trash'?'archived':'active';
@@ -35,6 +36,47 @@
   }
   for(const [key,label] of tabs){
     const option=button(label,()=>activate(key));option.dataset.section=key;$('library-tabs').append(option);
+  }
+  const moderation=element('section','','');
+  moderation.hidden=true;moderation.dataset.librarySection='social';
+  const reportList=element('ul','studio-home-order',''),reportStatus=element('p','studio-status','');
+  reportStatus.setAttribute('role','status');
+  moderation.append(element('h3','','Signalements de profils'),button('Actualiser',()=>drawReports()),reportStatus,reportList);
+  body.append(moderation);
+  let reportRequest=0;
+  async function drawReports(){
+    const request=++reportRequest;
+    reportList.replaceChildren();
+    reportStatus.textContent='Chargement…';
+    try{
+      const {reports}=await admin('/social-reports');
+      if(request!==reportRequest)return;
+      reportStatus.textContent='';
+      const reasons={harassment:'Harcèlement',spam:'Spam',impersonation:'Usurpation d’identité',other:'Autre'};
+      for(const report of reports){
+        const row=element('li','social-card','');
+        row.append(element('strong','','@'+report.handle),element('small','',reasons[report.category]||'Autre'));
+        if(report.status==='pending'){
+          for(const [decision,label] of [['resolved','Marquer traité'],['dismissed','Classer']]){
+            row.append(button(label,async()=>{
+              for(const control of row.querySelectorAll('button'))control.disabled=true;
+              try{await admin('/social-reports',{method:'POST',body:JSON.stringify({id:report.id,decision})});await drawReports();}
+              catch(error){reportStatus.textContent=error.message;for(const control of row.querySelectorAll('button'))control.disabled=false;}
+            }));
+          }
+        }else row.append(element('small','',report.status==='resolved'?'Traité':'Classé'));
+        const restricted=report.restriction==='restricted';
+        const restrict=button(restricted?'Rétablir l’accès social':'Suspendre l’accès social',async()=>{
+          if(!confirm((restricted?'Rétablir':'Suspendre')+' l’accès social de @'+report.handle+' ?'))return;
+          restrict.disabled=true;
+          try{await admin('/social-restriction',{method:'POST',body:JSON.stringify({id:report.id,enabled:!restricted})});await drawReports();}
+          catch(error){reportStatus.textContent=error.message;restrict.disabled=false;}
+        });
+        row.append(restrict);
+        reportList.append(row);
+      }
+      if(!reports.length)reportList.append(element('li','','Aucun signalement.'));
+    }catch(error){if(request===reportRequest)reportStatus.textContent=error.message;}
   }
   async function open(){
     if(!panel.open)panel.showModal();

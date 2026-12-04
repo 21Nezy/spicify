@@ -185,7 +185,7 @@
   $('connect-device-name').value=nameDefaults[deviceType];
   $('connect-host').value=read('connect-origin','');
   window.spicifySocialRequest=(route,body)=>{
-    if(!['me','profile','find','relationship','blend','playlists','playlist-create','playlist-open','playlist-change','jams','jam-create','jam-open','jam-change'].includes(route)||!session)
+    if(!['me','profile','find','relationship','blend','notifications','report','playlists','playlist-create','playlist-open','playlist-change','jams','jam-create','jam-open','jam-change'].includes(route)||!session)
       return Promise.reject(Error(locale('Connecte-toi pour ouvrir ton espace social.','Sign in to open your social space.')));
     const active=session;
     return request('social/'+route,body,active).then(result=>{
@@ -491,6 +491,7 @@
       save('connect-checkpoint',null);
       revision=-1;revisionCache=-1;baseline=null;firstMerge=merge;firstPreferences=merge&&action==='register';
       window.spicifyConnectActive=true;showConnection();acquire();void loadAccount();
+      window.dispatchEvent(new Event('spicify:connect-signed-in'));
     }catch(error){status.textContent=error.message;}
     finally{if(button)button.disabled=false;}
   };

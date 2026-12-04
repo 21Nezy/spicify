@@ -17,7 +17,8 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
   function summary(row,doc,viewer){
     const oneself=member(doc,viewer);
     return {id:row.id,name:doc.name,role:row.owner===viewer?'owner':oneself?.role,
-      invited:oneself?.pending===true,count:doc.tracks.length,revision:row.revision};
+      invited:oneself?.pending===true,invitedAt:oneself?.pending?oneself.invitedAt:undefined,
+      count:doc.tracks.length,revision:row.revision};
   }
   async function allowed(row,doc,viewer){
     if(!row)return false;
@@ -33,16 +34,16 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
     return (await query('SELECT * FROM spicify_collaborative_playlists WHERE id=?',[readId(value)])).rows[0];
   }
   const identity=req=>authenticate(req,(doc,device,now,id)=>({id,handle:doc.username}));
-  mount('playlists',async req=>{
-    const viewer=await identity(req);
+  async function list(viewer){
     const rows=(await query('SELECT * FROM spicify_collaborative_playlists WHERE owner=? OR audience LIKE ? ORDER BY updated DESC LIMIT 50',
       [viewer.id,'%|'+viewer.id+'|%'])).rows;
     const lists=await Promise.all(rows.map(async row=>{
       const doc=decode(row);
       return await allowed(row,doc,viewer.id)?summary(row,doc,viewer.id):null;
     }));
-    return {playlists:lists.filter(Boolean)};
-  });
+    return lists.filter(Boolean);
+  }
+  mount('playlists',async req=>({playlists:await list(await identity(req))}));
   mount('playlist-create',async req=>{
     const viewer=await identity(req);
     const doc={name:nameOf(req.body?.name),tracks:[],members:[]};
@@ -98,7 +99,7 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
         stateFor(await relation(viewer.id,target.id),viewer.id)!=='friends'||
         ['blocked','unavailable'].includes(stateFor(await relation(row.owner,target.id),row.owner)))throw error(404,'Ami indisponible.');
       if(doc.members.length>=15)throw error(409,'La playlist a 15 invitations ou membres.');
-      doc.members.push({id:target.id,handle,role:input.role,pending:true});
+      doc.members.push({id:target.id,handle,role:input.role,pending:true,invitedAt:Date.now()});
     }else if(['remove-member','role'].includes(action)&&manage){
       const person=doc.members.find(item=>item.handle===input.handle);
       if(!person||(role==='admin'&&person.role==='admin'))throw error(403,'Ce membre est en dehors de tes permissions.');
@@ -131,4 +132,5 @@ module.exports=({mount, authenticate, query, accounts, relation, stateFor, publi
     if(!result.rowCount)throw error(409,'La playlist a changé. Actualise-la.');
     return {saved:true};
   });
+  return {list};
 };

@@ -392,7 +392,7 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    return res.status(503).json({error:'Stockage indisponible. Réessaie plus tard.'});
   });
  }
- function setup(app,express){
+ function setup(app,express,socialAdmin={}){
   const router=express.Router();
   router.use((req,res,next)=>{
    res.set('Cache-Control','no-store');
@@ -418,6 +418,17 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    res.json({authorized:true});
   });
   router.use((req,res,next)=>authorized(req)?next():res.status(401).json({error:'Connexion administrateur requise.'}));
+  const moderate=action=>async(req,res)=>{
+   if(!socialAdmin[action])return res.sendStatus(404);
+   try{res.json(await socialAdmin[action](req.body));}
+   catch(error){
+    if(error.connect)return res.status(error.status).json({error:error.message});
+    res.status(503).json({error:'Modération indisponible.'});
+   }
+  };
+  router.get('/social-reports',moderate('list'));
+  router.post('/social-reports',json,moderate('review'));
+  router.post('/social-restriction',json,moderate('restrict'));
   router.post('/logout',(req,res)=>{
    if(publicMode)sessions.delete(adminToken(req).split('.')[1]);
    res.clearCookie('__Host-spicify-admin',{secure:true,httpOnly:true,sameSite:'strict',path:'/'});res.json({ok:true});

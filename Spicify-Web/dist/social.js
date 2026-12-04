@@ -14,6 +14,8 @@
     dialog.close();window.spicifyCollaborativePlaylists?.();
   }),makeButton('Jam',()=>{
     dialog.close();window.spicifyOpenJam?.();
+  }),makeButton(local('Notifications','Notifications'),()=>{
+    dialog.close();window.spicifyOpenSocialNotifications?.();
   }),makeButton(local('Fermer','Close'),()=>dialog.close()));
   const status=element('p','studio-status','');status.setAttribute('role','status');
   const body=element('div','','');
@@ -28,6 +30,45 @@
   const shareActivity=element('input','','');shareActivity.type='checkbox';
   const privateSession=element('input','','');privateSession.type='checkbox';
   const blend=element('input','','');blend.type='checkbox';
+  const paused=element('input','','');paused.type='checkbox';
+  const showStats=element('input','','');showStats.type='checkbox';
+  const featured=element('div','studio-utility','');
+  const featuredSearch=element('input','','');featuredSearch.type='search';featuredSearch.maxLength=100;
+  featuredSearch.placeholder=local('Rechercher dans le catalogue','Search catalogue');
+  featuredSearch.setAttribute('aria-label',featuredSearch.placeholder);
+  const featuredPicker=element('select','','');
+  featuredPicker.setAttribute('aria-label',local('Titres du catalogue','Catalogue tracks'));
+  const featuredList=element('ul','studio-home-order','');
+  let featuredIds=[];
+  function drawFeatured(){
+    const catalogue=tracks().filter(item=>!item.local);
+    const related=new Map(catalogue.map(item=>[item.id,item]));
+    const query=normalize(featuredSearch.value.trim());
+    const suggestions=[];
+    for(const song of catalogue){
+      if(!featuredIds.includes(song.id)&&normalize(song.title+' '+song.artist+' '+song.album).includes(query))
+        suggestions.push(new Option(song.title+' · '+song.artist,song.id));
+      if(suggestions.length===25)break;
+    }
+    featuredPicker.replaceChildren(...suggestions);
+    featuredAdd.disabled=!suggestions.length||featuredIds.length>=3;
+    featuredList.replaceChildren(...featuredIds.map(id=>{
+      const song=related.get(id);
+      const row=element('li','','');
+      row.append(element('strong','',song?song.title+' · '+song.artist:local('Titre indisponible','Unavailable track')),
+        makeButton(local('Retirer','Remove'),()=>{featuredIds=featuredIds.filter(item=>item!==id);drawFeatured();}));
+      return row;
+    }));
+  }
+  const featuredAdd=makeButton(local('Mettre en avant','Feature'),()=>{
+    if(featuredPicker.value&&featuredIds.length<3&&!featuredIds.includes(featuredPicker.value)){
+      featuredIds.push(featuredPicker.value);drawFeatured();
+    }
+  });
+  featuredSearch.oninput=drawFeatured;
+  const featuredToolbar=element('div','studio-toolbar','');
+  featuredToolbar.append(featuredSearch,featuredPicker,featuredAdd);
+  featured.append(element('h3','',local('Sélection du profil','Profile picks')),featuredToolbar,featuredList);
   const field=(caption,control)=>{
     const node=element('label','studio-field',caption);
     node.append(control);return node;
@@ -87,9 +128,12 @@
     field(local('Autoriser la recherche par pseudonyme et les demandes d’amis','Allow lookup by username and friend requests'),discovery),
     field(local('Partager mes écoutes du catalogue avec mes amis','Share catalogue listening with my friends'),shareActivity),
     field(local('Session privée','Private session'),privateSession),
-    field(local('Autoriser Blend à utiliser mes favoris et mon historique du catalogue avec mes amis','Allow Blend to use catalogue favorites and history with friends'),blend),submit);
+    field(local('Autoriser Blend à utiliser mes favoris et mon historique du catalogue avec mes amis','Allow Blend to use catalogue favorites and history with friends'),blend),
+    field(local('Mettre les fonctions sociales en pause','Pause social features'),paused),
+    field(local('Afficher mes compteurs d’écoute aux amis','Show listening counts to friends'),showStats),featured,submit);
   const search=element('form','studio-utility','');
   const handle=element('input','','');handle.type='search';handle.maxLength=36;handle.required=true;handle.autocomplete='off';
+  handle.setAttribute('aria-label',local('Pseudonyme exact','Exact username'));
   search.append(field(local('Pseudonyme exact','Exact username'),handle),element('button','',local('Rechercher','Search')));
   const result=element('div','','');result.setAttribute('aria-live','polite');
   const list=element('ul','studio-home-order','');
@@ -151,6 +195,24 @@
     }
     result.replaceChildren(box);result.scrollIntoView({block:'nearest'});
   }
+  function reportPerson(person){
+    const form=element('form','studio-utility','');
+    const category=element('select','','');
+    category.setAttribute('aria-label',local('Motif du signalement','Reason for report'));
+    for(const [id,fr,en] of [['harassment','Harcèlement','Harassment'],['spam','Spam','Spam'],
+      ['impersonation','Usurpation d’identité','Impersonation'],['other','Autre','Other']]){
+      category.add(new Option(local(fr,en),id));
+    }
+    form.append(element('h3','','@'+person.handle),category,element('button','',local('Envoyer le signalement','Send report')),
+      makeButton(local('Annuler','Cancel'),()=>result.replaceChildren()));
+    form.onsubmit=event=>{
+      event.preventDefault();
+      run('report',{handle:person.handle,category:category.value},()=>{
+        result.replaceChildren();status.textContent=local('Signalement transmis à la modération.','Report sent to moderation.');
+      });
+    };
+    result.replaceChildren(form);category.focus();
+  }
   function card(person,state,expanded=false){
     const row=element('li','social-card','');
     const description=element('div','','');
@@ -164,11 +226,23 @@
     if(person.activity){
       description.append(element('p','',local('Écoute ','Playing ')+person.activity.title+' · '+person.activity.artist));
     }
+    if(person.featured?.length){
+      const picks=element('ul','','');
+      for(const entry of person.featured)picks.append(element('li','',[entry.title,entry.artist,entry.album].filter(Boolean).join(' · ')));
+      description.append(picks);
+    }
+    if(person.stats)description.append(element('p','studio-status',
+      local('Favoris du catalogue','Catalogue favorites')+' · '+person.stats.favorites+' · '+
+      local('Titres dans l’historique récent','Tracks in recent history')+' · '+person.stats.recent));
     if(/^#[0-9a-f]{6}$/i.test(person.color||''))row.style.borderInlineStart='3px solid '+person.color;
     row.append(description);
     if(state==='friends'&&!expanded)row.append(makeButton(local('Voir le profil','View profile'),()=>
       run('find',{handle:person.handle},showResult)));
     if(state==='friends')row.append(makeButton('Blend',()=>run('blend',{handle:person.handle},response=>showBlend(person,response))));
+    if(expanded){
+      row.append(makeButton(local('Partager le profil','Share profile'),()=>window.spicifyShare?.('profile',person.handle,person.name,dialog)));
+      row.append(makeButton(local('Signaler','Report'),()=>reportPerson(person)));
+    }
     for(const action of actions[state]||[])row.append(makeButton(labels[action],()=>{
       if(action==='block'&&!confirm(local('Bloquer ce compte ?','Block this account?')))return;
       run('relationship',{handle:person.handle,action},response=>{
@@ -185,8 +259,11 @@
   profile.onsubmit=event=>{
     event.preventDefault();
     run('profile',{bio:bio.value,color:color.value,discoverable:discovery.checked,
-      shareActivity:shareActivity.checked,privateSession:privateSession.checked,blend:blend.checked,...imageValues},response=>{
+      shareActivity:shareActivity.checked,privateSession:privateSession.checked,blend:blend.checked,paused:paused.checked,
+      showStats:showStats.checked,featured:featuredIds,...imageValues},response=>{
       bio.value=response.profile.bio;
+      search.hidden=response.profile.paused;
+      if(response.profile.paused){result.replaceChildren();draw([]);}
       status.textContent=local('Profil enregistré.','Profile saved.');
     });
   };
@@ -194,7 +271,7 @@
     event.preventDefault();result.replaceChildren();
     run('find',{handle:handle.value.trim()},showResult);
   };
-  const open=makeButton(local('Communauté','Community'),()=>{
+  function openCommunity(handleToOpen){
     menu.open=false;body.hidden=true;connect.hidden=true;
     generation++;lock(false);result.replaceChildren();handle.value='';dialog.showModal();
     if(!window.spicifyConnectActive){
@@ -208,9 +285,17 @@
       for(const key of ['avatar','banner']){delete imageValues[key];previewImage(key,value[key]);}
       shareActivity.checked=value.shareActivity;privateSession.checked=value.privateSession;
       blend.checked=value.blend;
+      paused.checked=value.paused;search.hidden=value.paused;
+      showStats.checked=value.showStats;featuredIds=value.featured;featuredSearch.value='';drawFeatured();
       draw(response.relationships);body.hidden=false;
+      if(typeof handleToOpen==='string'){
+        handle.value=handleToOpen;
+        queueMicrotask(()=>search.requestSubmit());
+      }
     });
-  });
+  }
+  window.spicifySocialProfile=openCommunity;
+  const open=makeButton(local('Communauté','Community'),()=>openCommunity());
   $('open-studio').after(open);
   dialog.addEventListener('close',()=>{generation++;lock(false);});
 })();

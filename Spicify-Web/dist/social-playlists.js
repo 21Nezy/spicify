@@ -54,6 +54,7 @@
       }
       const actions=element('div','studio-toolbar','');
       actions.append(button(local('Retour','Back'),list),button(local('Actualiser','Refresh'),()=>open(id)));
+      if(!invited)actions.append(button(local('Partager le lien privé','Share private link'),()=>window.spicifyShare?.('playlist',id,playlist.name,dialog)));
       const roleNames={owner:local('Propriétaire','Owner'),admin:local('Admin','Admin'),
         editor:local('Édition','Editor'),reader:local('Lecture','Reader')};
       const heading=element('h3','',playlist.name+' · '+roleNames[role]);
@@ -133,7 +134,8 @@
   head.append(title,button(local('Fermer','Close'),()=>dialog.close()));
   dialog.append(head,status,body);document.body.append(dialog);
   dialog.addEventListener('close',()=>{generation++;busy=false;body.inert=false;});
-  window.spicifyCollaborativePlaylists=()=>{
-    generation++;busy=false;body.inert=false;body.replaceChildren();dialog.showModal();list();
+  window.spicifyCollaborativePlaylists=id=>{
+    generation++;busy=false;body.inert=false;body.replaceChildren();if(!dialog.open)dialog.showModal();
+    if(typeof id==='string')open(id);else list();
   };
 })();

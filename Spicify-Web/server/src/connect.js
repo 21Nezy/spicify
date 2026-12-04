@@ -135,7 +135,7 @@ function safeMaps(doc){
  return doc;
 }
 
-module.exports=function mountConnect(app,express,{db,publicMode,publicTracks}){
+module.exports=function mountConnect(app,express,{db,publicMode,publicTracks,socialAdmin={}}){
  const url=process.env.SPICIFY_DATABASE_URL;
  let site;
  try{const parsed=new URL(process.env.SPICIFY_CONNECT_ORIGIN||process.env.SPICIFY_PUBLIC_ORIGIN);if(parsed.protocol==='https:')site=parsed;}catch{}
@@ -170,6 +170,17 @@ module.exports=function mountConnect(app,express,{db,publicMode,publicTracks}){
     data text NOT NULL, audience text NOT NULL, updated bigint NOT NULL, revision integer NOT NULL
    );
    CREATE INDEX IF NOT EXISTS spicify_collaborative_playlists_by_owner ON spicify_collaborative_playlists(owner);
+   CREATE TABLE IF NOT EXISTS spicify_social_reports (
+    id text PRIMARY KEY, reporter text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    target text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE, category text NOT NULL,
+    created bigint NOT NULL, bucket bigint NOT NULL, status text NOT NULL, reviewed bigint,
+    UNIQUE(reporter,target,bucket)
+   );
+   CREATE INDEX IF NOT EXISTS spicify_social_reports_recent ON spicify_social_reports(created);
+   CREATE TABLE IF NOT EXISTS spicify_social_moderation_log (
+    id text PRIMARY KEY, target text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    decision text NOT NULL, created bigint NOT NULL, UNIQUE(target,created)
+   );
  `;
  if(!pool&&!publicMode)db.exec(socialSchema);
  async function ensure(){
@@ -683,7 +694,10 @@ module.exports=function mountConnect(app,express,{db,publicMode,publicTracks}){
    return {ok:true};
   }));
  }));
- const socialLimit=rateLimit({windowMs:60000,limit:40,keyGenerator:req=>hash(req.get('authorization')||''),
+ const socialReads=new Set(['/social/me','/social/find','/social/notifications','/social/blend',
+  '/social/playlists','/social/playlist-open','/social/jams','/social/jam-open']);
+ const socialLimit=rateLimit({windowMs:60000,limit:40,keyGenerator:req=>
+  hash(req.get('authorization')||'')+(socialReads.has(req.path)?':read':':write'),
   standardHeaders:false,legacyHeaders:false,message:{error:'Trop de demandes sociales. Réessaie dans un instant.'}});
  async function socialQuery(sql,args){
   if(pool){
@@ -694,7 +708,9 @@ module.exports=function mountConnect(app,express,{db,publicMode,publicTracks}){
   const statement=db.prepare(sql);
   return statement.reader?{rows:statement.all(...args)}:{rowCount:statement.run(...args).changes};
  }
- if(enabled)require('./social')({router,wrap,authenticate,storage:{query:socialQuery,accounts},middleware:socialLimit,error,publicTracks});
+ const pausedExpression=pool?"u.data->'social'->>'paused' = 'true'":"json_extract(u.data,'$.social.paused') = 1";
+ if(enabled)require('./social')({router,wrap,authenticate,storage:{query:socialQuery,accounts,pausedExpression},middleware:socialLimit,error,
+  publicTracks,admin:socialAdmin});
  app.use('/api/connect',router);
  return enabled;
 };

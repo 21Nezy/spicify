@@ -330,6 +330,12 @@
       item.onclick=()=>{context.hidePopover();action.click();};
       return item;
     }));
+    const track=tracks().find(item=>!item.local&&item.id===row.dataset.trackId);
+    if(track){
+      const share=element('button','','Partager le morceau');
+      share.type='button';share.onclick=()=>{context.hidePopover();window.spicifyShare?.('track',track.id,track.title);};
+      context.append(share);
+    }
     context.style.left=Math.max(8,Math.min(event.clientX,innerWidth-225))+'px';
     context.style.top=Math.max(8,Math.min(event.clientY,innerHeight-190))+'px';
     context.showPopover(); context.querySelector('button')?.focus();

@@ -198,6 +198,8 @@
     }
     setPinState();
     actions.append(pin);
+    if(group.tracks.some(track=>!track.local))actions.append(button(t('Partager'),()=>
+      window.spicifyShare?.(kind==='albums'?'album':'artist',group.id,group.name)));
     details.append(actions);box.append(details);
   }
   document.addEventListener('dragstart',event=>{

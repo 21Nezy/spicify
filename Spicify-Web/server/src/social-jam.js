@@ -31,14 +31,16 @@ module.exports=({mount,authenticate,query,accounts,relation,stateFor,publicTrack
     if(!song)throw error(404,'Morceau du catalogue indisponible.');
     return {id:song.id,title:song.title,artist:song.artist,duration:Number(song.duration)||0};
   }
-  mount('jams',async req=>{
-    const person=await identity(req);sweep();
+  async function list(person){
+    sweep();
     const candidates=[...rooms.values()].filter(room=>room.host.id===person.id||room.guests.has(person.id)).slice(0,30);
-    return {rooms:(await Promise.all(candidates.map(async room=>{
+    return (await Promise.all(candidates.map(async room=>{
       const role=await access(room,person);
-      return role?{id:room.id,host:room.host.handle,role}:null;
-    }))).filter(Boolean)};
-  });
+      return role?{id:room.id,host:room.host.handle,role,
+        invitedAt:role==='invited'?room.guests.get(person.id)?.invitedAt:undefined}:null;
+    }))).filter(Boolean);
+  }
+  mount('jams',async req=>({rooms:await list(await identity(req))}));
   mount('jam-create',async req=>{
     const person=await identity(req);sweep();
     if(!publicTracks)throw error(503,'Le catalogue partagé est indisponible.');
@@ -82,7 +84,7 @@ module.exports=({mount,authenticate,query,accounts,relation,stateFor,publicTrack
       check();
       if(!room.guests.has(guest.id)){
         if(room.guests.size>=8)throw error(409,'La session a atteint huit invités.');
-        room.guests.set(guest.id,{id:guest.id,handle:guest.username,joined:false});
+        room.guests.set(guest.id,{id:guest.id,handle:guest.username,joined:false,invitedAt:Date.now()});
       }
     }else if(action==='close'&&role==='host'){
       rooms.delete(room.id);return {left:true};
@@ -118,4 +120,5 @@ module.exports=({mount,authenticate,query,accounts,relation,stateFor,publicTrack
     room.revision++;room.updated=Date.now();
     return {room:snapshot(room,room.host.id===person.id?'host':'guest')};
   });
+  return {list};
 };

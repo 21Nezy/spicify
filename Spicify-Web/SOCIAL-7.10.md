@@ -18,4 +18,12 @@ Jam permet à l’hôte d’inviter des amis, de partager une position de lectur
 
 Blend exige une amitié acceptée et le consentement des deux personnes. Le score compare les ensembles de morceaux, d’artistes et de genres connus. La sélection alterne les titres des deux personnes, en donnant du poids aux favoris et à l’historique synchronisés. Seuls les morceaux du catalogue partagé sont inclus. Avec trop peu de données, l’interface affiche que la comparaison est indisponible.
 
-La 7.10 reste en développement. Il reste les sélections et statistiques du profil, le partage et les notifications sociales, les outils de modération et l’administration. Les essais serveur de cette étape utilisent SQLite et des morceaux fictifs. PostgreSQL et la lecture Jam simultanée sur deux appareils physiques restent à vérifier.
+Le centre de notifications regroupe les demandes d’amis et les invitations aux playlists et aux Jams. Les catégories et l’état de lecture sont mémorisés sur cet appareil, pour chaque compte. Les références aux morceaux, albums et artistes partent du catalogue. Les liens de profil et de playlist conservent les autorisations du destinataire.
+
+Les signalements de profil utilisent des motifs prédéfinis et une limite par profil. L’administration bibliothèque permet de les consulter, de les traiter et de suspendre ou rétablir les fonctions sociales d’un compte signalé. La restriction est calculée depuis le journal horodaté des décisions. Le compte conserve l’accès à Connect et au lecteur. L’identité de la personne qui signale reste absente de la liste de modération.
+
+La pause volontaire dans Communauté masque le profil, bloque les actions sociales et conserve les données jusqu’à ce que le titulaire les réactive.
+
+Le profil peut mettre en avant trois titres du catalogue, avec leurs artistes et albums. Deux compteurs facultatifs indiquent aux amis le nombre de favoris du catalogue et de titres distincts dans l’historique récent.
+
+La 7.10 reste en développement. Il reste notamment les playlists mises en avant sur le profil, le partage des récapitulatifs et la gestion administrative des invitations et des sessions. Les essais serveur de cette étape utilisent SQLite et des morceaux fictifs. PostgreSQL et la lecture Jam simultanée sur deux appareils physiques restent à vérifier.

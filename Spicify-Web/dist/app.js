@@ -540,6 +540,7 @@ function render() {
 
 function makeTrackRow(track,index,list,manualCollection,canReorder,order,persistOrder) {
     const row = element('li', 'track-row', '');
+    row.dataset.trackId=track.id;
     const number = element('span', 'track-number', String(index + 1));
     const play = element('button', 'track-main', '');
     const icon = element('span', 'track-icon', track.id === current ? '▶' : '♪');

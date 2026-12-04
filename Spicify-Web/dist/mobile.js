@@ -158,6 +158,8 @@
       const label=action.title||action.getAttribute('aria-label');
       if(label)sheet.append(button(label,()=>{sheet.close();action.click();}));
     }
+    const track=tracks().find(item=>!item.local&&item.id===row.dataset.trackId);
+    if(track)sheet.append(button('Partager le morceau',()=>window.spicifyShare?.('track',track.id,track.title,sheet)));
     sheet.append(button('Fermer',()=>sheet.close()));
     sheet.showModal();
   }
