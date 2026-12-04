@@ -24,7 +24,7 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
  let id=0;const m=new Map();const errors=[];ws.onmessage=({data})=>{const p=JSON.parse(data);if(p.id){m.get(p.id)?.(p);m.delete(p.id);}if(p.method==='Runtime.exceptionThrown'){const d=p.params.exceptionDetails;errors.push(d.exception?.description||d.text);}};
  const send=(method,params={})=>new Promise(resolve=>{m.set(++id,resolve);ws.send(JSON.stringify({id,method,params}));});
  const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})).result;
- await send('Runtime.enable');await send('Page.navigate',{url});
+ await send('Runtime.enable');await send('Page.bringToFront');await send('Page.navigate',{url});
  for(let i=0;i<70;i++){await pause(100);if((await ev("document.body?.classList.contains('authenticated')")).result?.value)break;}
  const assert=require('node:assert/strict');
  const run=async fn=>{
@@ -108,9 +108,15 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    const modes=[];
    for(const option of view.options){
      view.value=option.value;view.dispatchEvent(new Event('input'));
+     if(audio.currentTime>7)audio.currentTime=1;
      brush.clearRect(0,0,canvas.width,canvas.height);
-     await new Promise(r=>setTimeout(r,150));
-     if(brush.getImageData(0,0,canvas.width,canvas.height).data.some((value,index)=>index%4===3&&value>0))modes.push(option.value);
+     // Observe a rendered frame rather than assuming a fixed Device/CPU timing.
+     for(let frame=0;frame<24;frame++){
+       await new Promise(r=>setTimeout(r,50));
+       if(brush.getImageData(0,0,canvas.width,canvas.height).data.some((value,index)=>index%4===3&&value>0)){
+         modes.push(option.value);break;
+       }
+     }
    }
    lab.close();audio.pause();
    return {drawn,saved,state:soundEngine.context?.state,signal,position,modes};
