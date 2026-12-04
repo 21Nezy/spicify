@@ -12,4 +12,6 @@ Le partage d’activité reste facultatif. Seuls les amis autorisés reçoivent 
 
 ## Suite de la 7.10
 
-La 7.10 reste en développement. Il reste les sélections et statistiques du profil, Jam, Blend, les playlists collaboratives, le partage et les notifications sociales, les outils de modération et l’administration. Les essais de cette étape utilisent SQLite. Le scénario PostgreSQL devra être vérifié avant livraison.
+Les playlists collaboratives privées sont accessibles depuis Communauté. Le propriétaire gère les invitations et les rôles. Les administrateurs peuvent gérer les contributeurs, les éditeurs peuvent modifier les morceaux et les lecteurs peuvent écouter. Les invitations sont réservées aux amis et nécessitent une acceptation. Les morceaux proviennent du catalogue partagé. Lors de modifications simultanées, le serveur refuse une version périmée pour éviter d’écraser la première modification.
+
+La 7.10 reste en développement. Il reste les sélections et statistiques du profil, Jam, Blend, le partage et les notifications sociales, les outils de modération et l’administration. Les essais de cette étape utilisent SQLite. Le scénario PostgreSQL devra être vérifié avant livraison.

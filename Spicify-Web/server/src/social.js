@@ -58,6 +58,7 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
     res.set('Cache-Control','no-store');
     res.json(await handler(req));
   }));
+  require('./social-playlists')({mount,authenticate,query,accounts,relation,stateFor,publicTracks,error});
   mount('me',async req=>{
     const current=await authenticate(req,(doc,device,now,id)=>({profile:settings(doc),id}));
     return {profile:current.profile,relationships:await list(current.id)};

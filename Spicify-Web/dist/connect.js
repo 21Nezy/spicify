@@ -185,7 +185,7 @@
   $('connect-device-name').value=nameDefaults[deviceType];
   $('connect-host').value=read('connect-origin','');
   window.spicifySocialRequest=(route,body)=>{
-    if(!['me','profile','find','relationship'].includes(route)||!session)
+    if(!['me','profile','find','relationship','playlists','playlist-create','playlist-open','playlist-change'].includes(route)||!session)
       return Promise.reject(Error(locale('Connecte-toi pour ouvrir ton espace social.','Sign in to open your social space.')));
     const active=session;
     return request('social/'+route,body,active).then(result=>{

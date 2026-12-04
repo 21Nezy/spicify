@@ -10,7 +10,9 @@
     node.type='button';node.onclick=action;return node;
   };
   const header=element('div','studio-title','');
-  header.append(title,makeButton(local('Fermer','Close'),()=>dialog.close()));
+  header.append(title,makeButton(local('Playlists collaboratives','Collaborative playlists'),()=>{
+    dialog.close();window.spicifyCollaborativePlaylists?.();
+  }),makeButton(local('Fermer','Close'),()=>dialog.close()));
   const status=element('p','studio-status','');status.setAttribute('role','status');
   const body=element('div','','');
   const connect=makeButton('Spicify Connect',()=>{dialog.close();$('open-connect').click();});

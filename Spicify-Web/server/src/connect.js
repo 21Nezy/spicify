@@ -165,6 +165,11 @@ module.exports=function mountConnect(app,express,{db,publicMode,publicTracks}){
     updated bigint NOT NULL, revision integer NOT NULL, PRIMARY KEY(a,b)
    );
    CREATE INDEX IF NOT EXISTS spicify_social_pairs_by_second ON spicify_social_pairs(b);
+   CREATE TABLE IF NOT EXISTS spicify_collaborative_playlists (
+    id text PRIMARY KEY, owner text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    data text NOT NULL, audience text NOT NULL, updated bigint NOT NULL, revision integer NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS spicify_collaborative_playlists_by_owner ON spicify_collaborative_playlists(owner);
  `;
  if(!pool&&!publicMode)db.exec(socialSchema);
  async function ensure(){
