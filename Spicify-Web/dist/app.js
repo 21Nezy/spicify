@@ -204,19 +204,38 @@ function favoriteIds() {
 }
 const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('fr');
 let searchLibrary, searchQuery, searchResults;
-const searchable = new WeakMap();
+function smartSearchContext(library,query){
+  const canonical=id=>String(id).replace(/^offline-/,'');
+  const downloads=new Set(library.filter(track=>track.id.startsWith('offline-')).map(track=>canonical(track.id)));
+  const analyzed=query.filters.some(item=>['bpm','key'].includes(item.field))?read('intelligence-audio',{}):{};
+  const size=new Map(library.map(track=>[track.id,track.size||null]));
+  const recent=new Set(history);
+  const month=query.filters.find(item=>item.field==='month')?.value;
+  const heard=new Map();
+  if(month)for(const [date,entries] of Object.entries(read('recap-days',{}))){
+    if(!date.startsWith(month+'-'))continue;
+    for(const [id,event] of Object.entries(entries||{})){
+      const key=canonical(id),amount=Number(event?.plays)||0;
+      if(amount>0)heard.set(key,(heard.get(key)||0)+amount);
+    }
+  }
+  return {
+    plays:id=>Math.max(0,Number(deviceCounts[id])||0,listeningCounts.get(id)||0,
+      Number(deviceCounts[canonical(id)])||0,listeningCounts.get(canonical(id))||0,Number(recent.has(id)||recent.has(canonical(id)))),
+    favorite:id=>favorites.has(id)||favorites.has(canonical(id)),
+    downloaded:id=>downloads.has(canonical(id)),
+    analysis:id=>{const record=analyzed[canonical(id)];return record?.size===size.get(id)?record:null;},
+    periodPlays:(period,id)=>period===month?heard.get(canonical(id))||0:0
+  };
+}
 function available() {
-  const query = normalize($('search').value.trim());
-  const terms = query.split(/\s+/).filter(Boolean);
-  if (terms.length) {
+  const query = $('search').value.trim();
+  if (query) {
     const library=tracks();
-    if(searchLibrary!==library||searchQuery!==query){
+    const parsed=window.spicifySmartSearch.parse(query);
+    if(searchLibrary!==library||searchQuery!==query||parsed.personal){
       searchLibrary=library;searchQuery=query;
-      searchResults=library.filter(track=>{
-        let metadata=searchable.get(track);
-        if(metadata===undefined){metadata=normalize([track.title,track.artist,track.album].filter(Boolean).join(' '));searchable.set(track,metadata);}
-        return terms.every(term=>metadata.includes(term));
-      });
+      searchResults=window.spicifySmartSearch.search(library,parsed,parsed.personal?smartSearchContext(library,parsed):{});
     }
     return searchResults.slice();
   }

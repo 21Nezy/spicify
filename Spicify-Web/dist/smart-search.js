@@ -1,0 +1,177 @@
+((root)=>{
+  const normalize=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+    .replace(/œ/g,'oe').replace(/æ/g,'ae').trim();
+  const words=value=>normalize(value).match(/[\p{L}\p{N}]+/gu)||[];
+  const fields={
+    title:'title',titre:'title',artist:'artist',artiste:'artist',album:'album',genre:'genre',
+    year:'year',annee:'year',bpm:'bpm',duration:'duration',duree:'duration',
+    key:'key',tonalite:'key',quality:'quality',qualite:'quality',is:'state',etat:'state',month:'month',mois:'month'
+  };
+  const naturalGenres=['hip hop','hip-hop','rap','jazz','rock','pop','classique','metal','reggae','soul','house','techno','blues','funk','r&b'];
+  const stateValues={favorite:'favorite',favori:'favorite',downloaded:'downloaded',telecharge:'downloaded',
+    unplayed:'unplayed',jamais:'unplayed',played:'played',ecoute:'played',rare:'rare'};
+  const levels=['lossless','flac','alac','wav','aiff','mp3','aac','opus','ogg','vorbis'];
+  function number(value,field){
+    if(field==='duration'&&/^\d{1,3}:[0-5]\d$/.test(value)){
+      const [minutes,seconds]=value.split(':').map(Number);
+      return minutes*60+seconds;
+    }
+    return /^\d{1,6}(?:\.\d{1,2})?$/.test(value)?Number(value):NaN;
+  }
+  function numeric(value,field){
+    const range=/^(.*?)\.\.(.+)$/.exec(value);
+    if(range){
+      const min=number(range[1],field),max=number(range[2],field);
+      if(Number.isFinite(min)&&Number.isFinite(max)&&min<=max)return {field,op:'range',min,max};
+      return null;
+    }
+    const match=/^(>=|<=|>|<|=)?(.+)$/.exec(value);
+    const bound=match&&number(match[2],field);
+    return Number.isFinite(bound)?{field,op:match[1]||'=',bound}:null;
+  }
+  const months=['janvier','fevrier','mars','avril','mai','juin','juillet','aout','septembre','octobre','novembre','decembre'];
+  const englishMonths=['january','february','march','april','may','june','july','august','september','october','november','december'];
+  function parse(input,now=new Date()){
+    const filters=[],invalid=[];
+    let order=null;
+    let text=normalize(input).slice(0,240);
+    text=text.replace(/(^|\s)([a-z]+):(?:"([^"]*)"|([^\s]+))/g,(token,space,key,quoted,bare)=>{
+      if(!Object.hasOwn(fields,key))return token;
+      const field=fields[key],value=(quoted??bare).trim();
+      let filter;
+      if(['bpm','year','duration'].includes(field))filter=numeric(value,field);
+      else if(field==='state')filter=Object.hasOwn(stateValues,value)?{field,value:stateValues[value]}:null;
+      else if(field==='quality')filter=levels.includes(value)?{field,value}:null;
+      else if(field==='month')filter=/^(?:19|20)\d{2}-(0[1-9]|1[0-2])$/.test(value)?{field,value}:null;
+      else if(value)filter={field,value};
+      if(filter)filters.push(filter);else invalid.push(key);
+      return space;
+    });
+    const recognize=(pattern,fn)=>{text=text.replace(pattern,(...args)=>{fn(...args);return ' ';});};
+    recognize(/(?:sortis? |sorties? |released )?\b(?:entre|between) ((?:19|20)\d{2}) (?:et|and) ((?:19|20)\d{2})\b/g,
+      (match,min,max)=>{const range=numeric(min+'..'+max,'year');if(range)filters.push(range);else invalid.push('year');});
+    recognize(/\b(?:des annees|annees|from the|from) ((?:19|20)\d0)s?\b/g,(_match,year)=>{
+      filters.push({field:'year',op:'range',min:Number(year),max:Number(year)+9});
+    });
+    recognize(/\bbpm (superieur a|inferieur a|above|below|over|under|au moins|at least|>=|<=|>|<) (\d{1,3})\b/g,
+      (_match,op,value)=>filters.push({field:'bpm',op:['au moins','at least','>='].includes(op)?'>=':
+        ['superieur a','above','over','>'].includes(op)?'>':op==='<='?'<=':'<',bound:Number(value)}));
+    recognize(/\b(?:jamais ecoutes?|jamais ecoutees?|never played|unplayed)\b/g,
+      ()=>filters.push({field:'state',value:'unplayed'}));
+    recognize(/\b(?:rarement ecoutes?|rarement ecoutees?|rarely played)\b/g,
+      ()=>filters.push({field:'state',value:'rare'}));
+    recognize(/\b(?:les plus ecoutes?|les plus ecoutees?|most played)\b/g,()=>{order='played';});
+    if(order)recognize(/\b(?:en|in) ([a-z]+)(?: ((?:19|20)\d{2}))?\b/g,(match,name,year)=>{
+      const month=1+Math.max(months.indexOf(name),englishMonths.indexOf(name));
+      if(month){
+        const selectedYear=year||now.getFullYear()-Number(month>now.getMonth()+1);
+        filters.push({field:'month',value:selectedYear+'-'+String(month).padStart(2,'0')});
+      }else invalid.push('month');
+    });
+    recognize(/\b(?:similaires? a|similar to)\s+([^,]+)$/,(_match,value)=>filters.push({field:'similar',value:value.trim()}));
+    if(filters.some(item=>['year','bpm','state','similar'].includes(item.field))||order){
+      text=text.replace(/\b(?:de la musique|des morceaux|des titres|des musiques|de morceaux|mes musiques|mes titres|songs|tracks|music|que je n['’]ai|avec un|avec une|with a|du|des)\b/g,' ');
+      const term=text.trim();
+      if(naturalGenres.includes(term)){filters.push({field:'genre',value:term});text='';}
+    }
+    return {filters,terms:words(text).slice(0,10),order,invalid,personal:Boolean(order||filters.some(item=>['state','bpm','key','month'].includes(item.field)))};
+  }
+  function near(a,b){
+    if(a.length<4||b.length<3||Math.abs(a.length-b.length)>1)return false;
+    if(a.length===b.length){
+      const mismatches=[];
+      for(let i=0;i<a.length;i++){
+        if(a[i]!==b[i])mismatches.push(i);
+        if(mismatches.length>2)return false;
+      }
+      if(mismatches.length<2)return true;
+      const [first,second]=mismatches;
+      return second===first+1&&a[first]===b[second]&&a[second]===b[first];
+    }
+    if(a.length>b.length)[a,b]=[b,a];
+    let i=0;
+    while(i<a.length&&a[i]===b[i])i++;
+    return a.slice(i)===b.slice(i+1);
+  }
+  const metadata=new WeakMap();
+  function index(track){
+    if(metadata.has(track))return metadata.get(track);
+    const record=Object.fromEntries(['title','artist','album','genre'].map(key=>[key,normalize(track[key])]));
+    record.artistNames=[...new Set([record.artist,...(Array.isArray(track.artists)?track.artists.map(item=>normalize(item?.name||item)):[])].filter(Boolean))];
+    record.artist=record.artistNames.join(' ');
+    record.words=[...new Set(words(Object.values(record).join(' ')))].slice(0,100);
+    record.full=[record.title,record.artist,record.album,record.genre].join(' ');
+    metadata.set(track,record);return record;
+  }
+  const present=(...values)=>values.find(value=>value!==null&&value!==''&&Number.isFinite(Number(value))&&Number(value)>0);
+  function matchesNumber(filter,value){
+    const n=Number(value);
+    if(!Number.isFinite(n))return false;
+    const {op,bound,min,max}=filter;
+    if(op==='range')return n>=min&&n<=max;
+    if(op==='>')return n>bound;
+    if(op==='<')return n<bound;
+    if(op==='>=')return n>=bound;
+    if(op==='<=')return n<=bound;
+    return n===bound;
+  }
+  function search(library,query,context={}){
+    const {terms,filters,order,invalid}=typeof query==='string'?parse(query):query;
+    if(invalid.length)return [];
+    const month=filters.find(item=>item.field==='month')?.value;
+    const plays=month?(id=>context.periodPlays?.(month,id)||0):(context.plays||(()=>0));
+    const favorites=context.favorite||(()=>false),downloaded=context.downloaded||(()=>false);
+    const artist=filters.find(filter=>filter.field==='similar')?.value;
+    const genres=new Set();
+    if(artist){
+      for(const track of library){
+        const row=index(track);
+        if(row.artistNames.includes(artist))for(const genre of row.genre.split(/\s*[,;|]\s*/))if(genre)genres.add(genre);
+      }
+      if(!genres.size)return [];
+    }
+    function test(track,row,filter){
+      const {field,value}=filter;
+      if(field==='month')return plays(track.id)>0;
+      if(field==='similar')return !row.artist.includes(value)&&row.genre.split(/\s*[,;|]\s*/).some(genre=>genres.has(genre));
+      if(field==='state'){
+        if(value==='favorite')return favorites(track.id);
+        if(value==='downloaded')return downloaded(track.id);
+        if(value==='unplayed')return plays(track.id)===0;
+        if(value==='rare')return plays(track.id)<=2;
+        return plays(track.id)>0;
+      }
+      const analysis=context.analysis?.(track.id);
+      if(field==='bpm')return matchesNumber(filter,present(track.bpm,analysis?.bpm));
+      if(field==='year'||field==='duration')return matchesNumber(filter,present(track[field]));
+      if(field==='key')return normalize(track.musicalKey||analysis?.key)===value;
+      if(field==='quality'){
+        const format=normalize([track.audioInfo?.codec,track.audioInfo?.format,track.mime,track.filename?.split('.').at(-1)].filter(Boolean).join(' '));
+        if(value==='lossless')return /\b(flac|alac|aiff|wav|pcm)\b/.test(format);
+        if(value==='mp3'&&format.includes('audio/mpeg'))return true;
+        return new RegExp('\\b'+value+'\\b').test(format);
+      }
+      return typeof row[field]==='string'&&row[field].includes(value);
+    }
+    const result=[];
+    const phrase=terms.join(' ');
+    for(let i=0;i<library.length;i++){
+      const track=library[i],row=index(track);
+      if(!filters.every(filter=>test(track,row,filter)))continue;
+      const score=terms.reduce((sum,term)=>{
+        if(sum<0)return -1;
+        if(row.title.includes(term))return sum+8;
+        if(row.artist.includes(term))return sum+6;
+        if(row.full.includes(term))return sum+3;
+        return row.words.some(word=>near(term,word))?sum+1:-1;
+      },0);
+      const count=order?plays(track.id):0;
+      if(score>=0&&(!order||count>0))result.push({track,score:score+(phrase&&row.title===phrase?40:0),i,count});
+    }
+    if(order||terms.length)result.sort((a,b)=>b.count-a.count||b.score-a.score||a.i-b.i);
+    return result.map(item=>item.track);
+  }
+  const api=Object.freeze({parse,search});
+  if(typeof module==='object'&&module.exports)module.exports=api;
+  else root.spicifySmartSearch=api;
+})(globalThis);

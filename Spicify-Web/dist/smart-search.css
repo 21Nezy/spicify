@@ -1,0 +1,15 @@
+.top-search:has(#smart-search-open){
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;
+}
+.top-search:has(#smart-search-open) .studio-shortcut{display:none}
+.top .top-search:has(#smart-search-open) input{padding-right:14px}
+#smart-search-open{white-space:nowrap;padding:8px 10px;border:1px solid var(--line);border-radius:11px;color:var(--ink)}
+#smart-search-open:hover{background:var(--raised)}
+.smart-search .studio-field :is(input,select){min-width:0;width:54%;max-width:54%}
+.smart-search .studio-toolbar{margin-block:12px}
+.smart-search .studio-home-order button:first-child{min-width:0;overflow-wrap:anywhere;text-align:left}
+.smart-search .studio-home-order button:last-child{flex:none}
+@media(max-width:500px){
+  .smart-search .studio-fields{grid-template-columns:1fr}
+  #smart-search-open{min-height:44px}
+}

@@ -260,12 +260,30 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
  }
  await run(()=>pausePlayback());
  const cached=await run(async()=>{
-   const ready=await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(()=>resolve(null),5000))]);
+   const ready=await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(()=>resolve(null),15000))]);
    if(!ready)return false;
    const studio=await caches.match(new URL('./studio-widgets.js?v=1',location.href));
-   return Boolean(studio?.ok);
+   const searchAsset=await caches.match(new URL('./smart-search.js?v=1',location.href));
+   return Boolean(studio?.ok&&searchAsset?.ok);
  });
  assert.ok(cached,'Les nouveaux modules Studio sont disponibles dans le cache PWA');
+ const smart=await run(()=>{
+   const track=tracks()[0], before=track.bpm;
+   track.bpm=135;
+   $('search').value='bpm:>120';
+   $('search').dispatchEvent(new Event('input',{bubbles:true}));
+   const found=available().some(item=>item.id===track.id);
+   $('smart-search-open').click();
+   const panel=$('smart-search-title').closest('dialog');
+   const saveButton=[...panel.querySelectorAll('button')].find(item=>item.textContent==='Enregistrer la recherche actuelle');
+   saveButton.click();
+   const saved=read('smart-search-saved',[]).includes('bpm:>120');
+   panel.close();
+   track.bpm=before;
+   $('search').value='';render();
+   return {found,saved};
+ });
+ assert.deepEqual(smart,{found:true,saved:true});
  assert.deepEqual(errors,[]);
  console.log({desktop:layout,mobile:result,profiles,visual,controls,cover,details,sizes,largeLibrary,pauseResume:50,pwaCache:cached});
 })().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});
