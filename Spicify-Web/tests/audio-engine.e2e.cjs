@@ -11,7 +11,7 @@ let edge;let ws;let log='';const pause=ms=>new Promise(r=>setTimeout(r,ms));
 server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
 (async()=>{for(let i=0;i<80&&!log.includes('Bibliothèque analysée');i++)await pause(100);const url=log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!url)throw Error(log);
  const edgeDir=path.join(scratch,'edge'),portFile=path.join(edgeDir,'DevToolsActivePort');
- edge=spawn(process.env.SPICIFY_TEST_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--autoplay-policy=no-user-gesture-required','--no-first-run','--remote-debugging-port=0','--user-data-dir='+edgeDir,'about:blank'],{stdio:'ignore',windowsHide:true});
+ edge=spawn(process.env.SPICIFY_TEST_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding','--disable-background-timer-throttling','--autoplay-policy=no-user-gesture-required','--no-first-run','--remote-debugging-port=0','--user-data-dir='+edgeDir,'about:blank'],{stdio:'ignore',windowsHide:true});
  let port;
  for(let i=0;i<90&&!port;i++){
    try{port=fs.readFileSync(portFile,'utf8').split('\n')[0].trim();}
@@ -39,10 +39,11 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   ws.send(JSON.stringify({id:message,method,params}));
  });
  const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})).result;
- await send('Runtime.enable');await send('Page.navigate',{url});
+ await send('Runtime.enable');await send('Page.bringToFront');await send('Page.navigate',{url});
  for(let i=0;i<70;i++){await pause(100);if((await ev("document.body?.classList.contains('authenticated')")).result?.value)break;}
  const assert=require('node:assert/strict');
  const run=async fn=>{const out=await ev("("+fn+")()");if(out.exceptionDetails)throw Error(out.exceptionDetails.exception?.description||out.exceptionDetails.text);return out.result.value;};
+ async function preparePage(){
  await run(async()=>{
   window.waitForAudio=async(test,label,tries=80)=>{
     for(let i=0;i<tries;i++){if(test())return;await new Promise(r=>setTimeout(r,60));}
@@ -53,6 +54,8 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   Object.defineProperty(navigator,'connection',{configurable:true,value:{effectiveType:'4g',downlink:10,saveData:false}});
   document.querySelector('[data-view=all]').click();
  });
+ }
+ await preparePage();
  const flow=await run(async()=>{
   const wav=tracks().find(track=>track.title==='Piste-0');
   const next=tracks().find(track=>track.title==='Piste-1');
@@ -123,24 +126,50 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   pausePlayback();
   return {shuffle:true};
  }));
- Object.assign(flow,await run(async()=>{
-  const until=window.waitForAudio;
+ async function freshPlayback(){
+  await send('Page.reload',{ignoreCache:true});
+  await send('Page.bringToFront');
+  for(let i=0;i<80;i++){
+   await pause(100);
+   if((await ev("Boolean(document.body?.classList.contains('authenticated')&&typeof playTrack==='function')")).result?.value){
+    await preparePage();return;
+   }
+  }
+  throw Error('Le lecteur de test ne redémarre pas.');
+ }
+ await freshPlayback();
+ await run(async()=>{
   const wav=tracks().find(track=>track.title==='Piste-0');
   const next=tracks().find(track=>track.title==='Piste-1');
   settings.shuffle=false;
-  settings.crossfade=2;
+  settings.crossfade=3;
   console.log('[test audio]','annulation du fondu');
   queue=[next.id];renderQueue();
+  console.log('[test audio]','annulation du fondu · ouverture de la source');
   if(!await playTrack(wav))throw Error('Lecture du signal de test impossible.');
-  await prepareNextTrack();
-  await until(()=>preparedNext?.deck.readyState>=2,'préparation avant annulation');
-  audio.currentTime=7;
-  await until(()=>transition?.started,'fondu à annuler');
-  await playTrack(next);
-  const cancellation=!transition&&spareAudio.paused&&current===next.id;
+  console.log('[test audio]','annulation du fondu · attente de la transition');
+  audio.currentTime=7.6;
+ });
+ let overlap=false;
+ for(let i=0;i<160&&!overlap;i++){
+  await pause(40);
+  overlap=await run(()=>Boolean(transition?.started));
+ }
+ if(!overlap){
+  const reason=await run(()=>({audio:audioRecovery.snapshot(),current,queue,autoplay:settings.autoplay,
+    crossfade:settings.crossfade,gapless:settings.gapless,loop:audio.loop,hidden:document.hidden,
+    prepared:preparedNext?.deck.readyState,fadeAttempted,playbackRequest}));
+  assert.fail('Le fondu à annuler doit avoir démarré. '+JSON.stringify(reason));
+ }
+ Object.assign(flow,await run(async()=>{
+  const next=tracks().find(track=>track.title==='Piste-1');
+  console.log('[test audio]','annulation du fondu · changement manuel');
+  const changed=await playTrack(next);
+  const cancellation=changed&&!transition&&spareAudio.paused&&current===next.id;
   pausePlayback();
   return {cancellation};
  }));
+ await freshPlayback();
  Object.assign(flow,await run(async()=>{
   const until=window.waitForAudio;
   const wav=tracks().find(track=>track.title==='Piste-0');
