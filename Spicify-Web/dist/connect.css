@@ -37,3 +37,39 @@
 #connect-totp-secret{overflow-wrap:anywhere}
 .account-factor[hidden],#connect-login-factor[hidden],#connect-password-strength[hidden]{display:none}
 @media(max-width:600px){.account-menu > summary{width:30px;height:30px}}
+
+#connect-dialog {width:min(720px,calc(100% - 24px));max-height:calc(100dvh - 28px);padding:clamp(14px,4vw,28px);border-radius:24px;overscroll-behavior:contain;}
+#connect-dialog :is(#connect-auth,#connect-main,#connect-register-fields,#connect-host-label)[hidden] {display:none;}
+.connect-heading {align-items:start;gap:12px;padding:4px 0 16px;border-bottom:1px solid var(--line);}
+.connect-heading h2 {font-size:clamp(1.45rem,5vw,2rem);line-height:1.15;letter-spacing:-.04em;}
+.connect-heading p {margin:7px 0 0;color:var(--muted);font-size:.92rem;max-width:38ch;}
+.connect-heading button {width:44px;height:44px;display:grid;place-items:center;padding:0;}
+#connect-status:empty {display:none;}
+#connect-status:not(:empty) {padding:8px 12px;border-inline-start:2px solid var(--accent);background:var(--raised);border-radius:7px;}
+#connect-auth {margin-top:16px;gap:12px 14px;align-items:start;}
+#connect-auth .auth-nav {grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;border-radius:14px;background:var(--raised);}
+#connect-auth .auth-nav button {min-height:44px;border:1px solid transparent;background:transparent;color:var(--muted);}
+#connect-auth .auth-nav button[aria-pressed=true] {border-color:var(--line);background:var(--panel);color:var(--ink);box-shadow:0 2px 6px #0002;}
+#connect-auth label {font-size:.9rem;}
+#connect-auth label:has([type=checkbox]) {gap:8px;align-items:center;min-height:32px;}
+#connect-auth :is(input:not([type=checkbox]),#connect-forgot-form input) {width:100%;min-height:46px;padding:10px 12px;font-size:16px;border-radius:11px;}
+#connect-auth :is(.connect-device-settings,#connect-login-factor,#connect-password-strength,#connect-register-fields) {grid-column:1/-1;}
+#connect-register-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;min-width:0;margin:0;padding:0;border:0;}
+#connect-register-fields details {grid-column:1/-1;}
+#connect-auth details label,#connect-forgot-form label {margin-top:9px;}
+#connect-auth details:not([open]) > :not(summary) {display:none;}
+#connect-dialog summary {cursor:pointer;min-height:38px;align-content:center;}
+#connect-auth .connect-submit button {width:100%;min-height:48px;background:var(--accent);color:var(--bg);font-weight:750;border-radius:13px;}
+#connect-forgot-form input {width:100%;min-height:44px;padding:8px 10px;font-size:16px;}
+#connect-main {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px;}
+#connect-main > :is(details,button) {grid-column:1/-1;justify-self:start;max-width:100%;}
+#connect-main > details {width:100%;padding:4px 12px;border:1px solid var(--line);border-radius:11px;}
+#connect-main > section {min-width:0;margin:0;padding:14px;border-radius:15px;background:var(--raised);}
+#connect-main > .connect-devices-card {grid-column:1;grid-row:1;}
+#connect-main > .connect-playback-card {grid-column:2;grid-row:1;}
+#connect-transport button {min-width:44px;min-height:44px;}
+#connect-track {overflow-wrap:anywhere;}
+@media(max-width:610px){
+  #connect-auth,#connect-register-fields,#connect-main {grid-template-columns:minmax(0,1fr);}
+  #connect-main > :is(.connect-devices-card,.connect-playback-card) {grid-column:auto;grid-row:auto;}
+}

@@ -129,7 +129,7 @@
     dialog.close();
   }
   const filterRow=node('div','phone-filters');library.append(filterRow);
-  for(const [name,id] of [['Titres','all'],['Albums','albums'],['Artistes','artists'],['Favoris','favorites'],['Téléchargements','local'],['Récents','history']]){
+  for(const [name,id] of [['Titres','all'],['Favoris','favorites'],['Téléchargements','local'],['Récents','history']]){
     const filter=button(t(name),()=>document.querySelector('[data-view="'+id+'"]').click());
     filter.dataset.phoneFilter=id;filterRow.append(filter);
   }
@@ -169,9 +169,7 @@
       if(recent.length)searchTools.append(node('h2','',t('Recherches récentes')));
       for(const value of recent)searchTools.append(button(value,()=>{search.value=value;render();}));
       searchTools.append(node('h2','',t('Parcourir')));
-      for(const [id,label] of [['artists','Artistes'],['albums','Albums'],['all','Titres']])searchTools.append(button(t(label),()=>{
-        navigate('library');document.querySelector('[data-view="'+id+'"]').click();
-      }));
+      searchTools.append(button(t('Titres'),()=>{navigate('library');document.querySelector('[data-view=all]').click();}));
       const genres=new Set(tracks().flatMap(track=>Array.isArray(track.genres)?track.genres:track.genre?[track.genre]:[]));
       for(const genre of [...genres].sort().slice(0,8))searchTools.append(button(genre,()=>{search.value=genre;render();}));
       return;

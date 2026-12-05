@@ -183,9 +183,7 @@
     about.href='./about.html';menu.querySelector('.account-menu-items')?.append(about);
   }
   function focusSetting(selector){
-    const section=panel.querySelector(selector)?.closest('.settings-category');
-    const index=[...panel.querySelectorAll('.settings-category')].indexOf(section);
-    if(index>=0)$('settings-nav').children[index]?.click();
+    window.spicifySettings?.focus(selector);
   }
   const destination=(id,after)=>()=>{panel.close();go(id,after);};
   const panels=[

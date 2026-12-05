@@ -49,6 +49,37 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    for(let i=0;i<60&&!tracks().length;i++)await new Promise(resolve=>setTimeout(resolve,75));
    if(!tracks().length)throw Error('Missing fixture catalogue');
  });
+ if(process.env.SPICIFY_TEST_CONNECT_ONLY==='1'){
+   for(const [width,height] of [[320,568],[390,844],[1280,840]]){
+     await size(width,height);
+     const layout=await run(()=>{
+       $('settings').click();
+       const tabs=[...$('settings-nav').querySelectorAll('button')];
+       tabs.find(item=>item.textContent==='Audio et lecture').click();
+       const volumeVisible=$('settings-volume').getClientRects().length>0;
+       const categories=tabs.map(item=>item.textContent);
+       const search=$('settings-search');search.value='sécurité';search.dispatchEvent(new Event('input'));
+       const result=[...document.querySelectorAll('.settings-category:not([hidden]) h3')].some(item=>item.textContent==='Sécurité');
+       $('settings-dialog').close();
+       $('open-connect').click();
+       const panel=$('connect-dialog'),opts=panel.querySelector('.connect-device-settings');
+       $('connect-tab-register').click();
+       const register=!$('connect-register-fields').hidden&&!$('connect-register-fields').disabled&&$('connect-forgot').hidden;
+       const bounds=panel.getBoundingClientRect();
+       const fits=bounds.right<=innerWidth+.5&&panel.scrollWidth<=panel.clientWidth+1&&$('connect-tab-register').getBoundingClientRect().height<=52;
+       $('connect-tab-login').click();
+       const login=$('connect-register-fields').disabled&&!$('connect-forgot').hidden;
+       const advanced=!opts.open&&$('connect-device-name').getClientRects().length===0;
+       const hidden=[...document.querySelectorAll('.side [data-view=albums],.side [data-view=artists]')].every(item=>item.getClientRects().length===0);
+       panel.close();
+       return {volumeVisible,categories,result,register,fits,login,advanced,hidden};
+     });
+     assert.deepEqual(layout,{volumeVisible:true,categories:['Compte','Interface','Audio et lecture','Stockage','Autres réglages','À propos'],result:true,register:true,fits:true,login:true,advanced:true,hidden:true});
+   }
+   assert.deepEqual(errors,[]);
+   console.log('Connect, six catégories, recherche de réglages et navigation vérifiés sur trois tailles.');
+   return;
+ }
  const baseline=Boolean(process.env.SPICIFY_MOBILE_TEST_ROOT);
  const suffix=baseline?'avant':'apres';
  await screenshot('accueil-'+suffix);

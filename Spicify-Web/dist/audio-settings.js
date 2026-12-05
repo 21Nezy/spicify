@@ -3,6 +3,15 @@
   const label=(fr,en)=>language==='en'?en:fr;
   const page=$('settings-sections'), nav=$('settings-nav'), search=$('settings-search');
   const sections=[];
+  const groups=new Map();
+  const groupFor={
+    'Compte et profil':'account',Sécurité:'account',Confidentialité:'account',Appareils:'account',Social:'account',
+    'Qualité audio':'audio',Égaliseur:'audio',Volume:'audio',Normalisation:'audio','Fondu enchaîné':'audio',Lecture:'audio','Audio Lab':'audio',
+    Apparence:'interface',Interface:'interface',Paroles:'interface',Studio:'interface',Accessibilité:'interface','Raccourcis clavier':'interface',
+    Stockage:'storage',Téléchargements:'storage',Notifications:'advanced',Intelligence:'advanced',Diagnostics:'advanced','À propos':'about',
+  };
+  const groupLabels={account:['Compte','Account'],audio:['Audio et lecture','Audio and playback'],interface:['Interface','Interface'],
+    storage:['Stockage','Storage'],advanced:['Autres réglages','Other settings'],about:['À propos','About']};
   function control(id){const node=$(id);return node.closest('p') || node.closest('label') || node;}
   function change(id,value,event='change'){
     const node=$(id);
@@ -20,16 +29,17 @@
     const glyph=document.createElementNS('http://www.w3.org/2000/svg','svg');
     glyph.setAttribute('viewBox','0 0 24 24');glyph.setAttribute('aria-hidden','true');
     const path=document.createElementNS(glyph.namespaceURI,'path');path.setAttribute('d',icon);glyph.append(path);
-    button.append(glyph,element('span','',title));
-    button.onclick=()=>{active=panel;search.value='';filter();};
+    const group=groupFor[fr]||'advanced';
+    button.append(glyph,element('span','',label(...groupLabels[group])));
+    button.onclick=()=>{active=group;search.value='';filter();};
     if(reset){
       const resetButton=element('button','settings-reset',label('Réinitialiser la catégorie','Reset this category'));
       resetButton.type='button';resetButton.onclick=()=>{reset();notice(label('Réglages réinitialisés','Settings reset'));};
       panel.append(resetButton);
     }
     const items=[...panel.children].filter(item=>item!==heading);
-    sections.push({panel,heading,button,items});
-    nav.append(button);
+    sections.push({panel,heading,button,items,group});
+    if(!groups.has(group)){groups.set(group,button);nav.append(button);}
     return panel;
   }
   function preference(fr,en,input){
@@ -274,11 +284,11 @@
       }).catch(()=>showUpdate('error'));
     }else checkForUpdate();
   });
-  let active=sectionsToShow[1];
+  let active='interface';
   function filter(){
     const terms=normalize(search.value.trim()).split(/\s+/).filter(Boolean);
     let count=0;
-    for(const {panel,heading,button,items} of sections){
+    for(const {panel,heading,items,group} of sections){
       const title=normalize(heading.textContent);
       const visible=items.filter(item=>{
         if(item.classList.contains('local-server-controls')&&document.body.classList.contains('public-catalogue'))return false;
@@ -286,10 +296,10 @@
         return terms.every(term=>haystack.includes(term));
       });
       for(const item of items)item.classList.toggle('settings-filtered',terms.length>0&&!visible.includes(item));
-      panel.hidden=terms.length ? !visible.length : panel!==active;
+      panel.hidden=terms.length ? !visible.length : group!==active;
       if(!panel.hidden)count++;
-      button.setAttribute('aria-pressed',String(panel===active&&!terms.length));
     }
+    for(const [group,button] of groups)button.setAttribute('aria-pressed',String(group===active&&!terms.length));
     $('settings-empty').hidden=Boolean(count);
   }
   search.oninput=filter;
@@ -300,6 +310,12 @@
     });
     const category=section(fr,en,'M4 5h16v14H4z M8 9h8 M8 13h8',[element('p','settings-note',description),...buttons]);
     category.dataset.settingsId=id;page.append(category);filter();
+  }, focus(selector){
+    const target=page.querySelector(selector);
+    const entry=sections.find(({panel})=>panel.contains(target));
+    if(!entry)return;
+    groups.get(entry.group).click();
+    target.scrollIntoView({block:'nearest'});
   }};
 
   const canvas=$('audio-visualizer'), draw=canvas.getContext('2d');

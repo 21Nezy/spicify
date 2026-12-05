@@ -1,5 +1,6 @@
 (() => {
   const panel=$('connect-dialog'), status=$('connect-status'), form=$('connect-auth'), main=$('connect-main');
+  main.prepend(main.querySelector('.connect-devices-card'),main.querySelector('.connect-playback-card'));
   const pendingButton=$('connect-pending'), panelPending=$('connect-panel-pending'), selector=$('connect-queue-track');
   const locale=(fr,en)=>uiLanguage==='en'?en:fr;
   const localHost=/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
@@ -256,12 +257,14 @@
   function authMode(register){
     const fields=$('connect-register-fields');
     fields.hidden=fields.disabled=!register;
+    $('connect-name-caption').textContent=uiLanguage==='en'?(register?'Username':'Username or email'):(register?'Identifiant':'Identifiant ou e-mail');
     $('connect-password').autocomplete=register?'new-password':'current-password';
     $('connect-tab-login').setAttribute('aria-pressed',String(!register));
     $('connect-tab-register').setAttribute('aria-pressed',String(register));
     form.querySelector('[value=login]').hidden=register;
     form.querySelector('[value=register]').hidden=!register;
     $('connect-password-strength').hidden=!register;
+    $('connect-forgot').hidden=register||Boolean(session);
     $('connect-login-factor').hidden=true;
     $('connect-login-code').disabled=true;$('connect-login-code').value='';
     status.textContent='';
@@ -751,7 +754,8 @@
     $('account-menu-account').textContent=session?'Mon compte':'Se connecter';
     $('open-connect').classList.toggle('is-connected',Boolean(session&&online));
     if(!panel.open)return;
-    form.hidden=Boolean(session);main.hidden=!session;$('connect-forgot').hidden=Boolean(session);
+    form.hidden=Boolean(session);main.hidden=!session;
+    $('connect-forgot').hidden=Boolean(session)||!$('connect-register-fields').hidden;
     if(!session){status.textContent=lastMessage||'Utilise le même compte sur tes appareils.';return;}
     status.textContent=[session.username,online?locale('Synchronisé','Synced'):locale('Connexion en cours…','Connecting…'),lastMessage||snapshot?.feedback].filter(Boolean).join(' · ');
     const devices=$('connect-devices');devices.replaceChildren();
