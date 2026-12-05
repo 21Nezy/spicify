@@ -29,10 +29,12 @@
   const title=node('strong',''),artist=node('small',''),copy=node('span','phone-copy');
   copy.append(title,artist);
   const open=button('',()=>$('fullscreen').click());open.className='phone-open';open.setAttribute('aria-label','Ouvrir le lecteur');open.append(image,copy);
+  const favorite=node('button','');favorite.type='button';
+  favorite.className='favorite-button phone-favorite';
   const play=button('▶',()=>$('play').click()),next=button('⏭',()=>$('next').click());
   next.setAttribute('aria-label','Suivant');
   const progress=node('progress','');progress.max=1;progress.setAttribute('aria-label','Progression');
-  bar.append(open,play,next,progress);nav.before(bar);
+  bar.append(open,favorite,play,next,progress);nav.before(bar);
   const back=button('←',()=>window.history.back());back.id='phone-back';back.setAttribute('aria-label','Retour');
   document.querySelector('.top-start').prepend(back,contextTitle);
   let page='home', applying=false, last, pendingScroll, searchTimer, modalDepth=0;
@@ -222,6 +224,7 @@
     }
     write();
     if(page==='search')searches();
+    configureFavoriteButton(favorite,tracks().find(item=>item.id===current));
     for(const filter of filterRow.querySelectorAll('[data-phone-filter]'))filter.setAttribute('aria-pressed',String(filter.dataset.phoneFilter===view));
     const list=activePlaylist();
     const listIds=new Set(list?.ids||[]);
@@ -258,6 +261,7 @@
     if(url&&image.src!==url)image.src=url;
     play.textContent=playbackIsActive()?'Ⅱ':'▶';
     play.setAttribute('aria-label',playbackIsActive()?'Pause':'Lecture');
+    configureFavoriteButton(favorite,tracks().find(item=>item.id===current));
     progress.value=audio.duration>0&&Number.isFinite(audio.duration)?audio.currentTime/audio.duration:0;
     remaining.textContent=audio.duration>0&&Number.isFinite(audio.duration)?'−'+formatTime(Math.max(0,audio.duration-audio.currentTime)):'';
   }
@@ -265,6 +269,22 @@
   $('stage-time').after(remaining);
   window.addEventListener('spicify:mini-update',update);update();
   const extras=node('div','phone-stage-actions');
+  const saveOffline=button('↓',async()=>{
+    const track=tracks().find(item=>item.id===current);
+    if(!track||track.local)return;
+    saveOffline.disabled=true;
+    try{await downloadTrack(track);}catch{notice(t('Téléchargement impossible.'));}
+    finally{refreshDownload();}
+  });
+  function refreshDownload(){
+    const saved=personal.some(item=>item.id===current||item.id==='offline-'+current);
+    saveOffline.disabled=!current||saved||pendingDownloads.has('offline-'+current);
+    saveOffline.textContent=saved?'✓':'↓';
+    saveOffline.setAttribute('aria-label',t(saved?'Disponible hors ligne.':'Enregistrer hors ligne'));
+  }
+  window.addEventListener('spicify:mini-update',refreshDownload);
+  window.addEventListener('spicify:downloads-change',refreshDownload);
+  extras.append(saveOffline);refreshDownload();
   for(const [label,id] of [['File','queue-open'],['Connect','open-connect'],['Paroles','open-lyrics']])extras.append(button(t(label),()=>$(id).click()));
   const stageMenu=button('⋯',()=>showActions(trackList.querySelector('[data-track-id="'+CSS.escape(current||'')+'"]'),current));
   stageMenu.setAttribute('aria-label',t('Actions du morceau'));extras.append(stageMenu);
@@ -320,7 +340,7 @@
   function showActions(row,id=row?.dataset.trackId){
     const seed=tracks().find(item=>item.id===id);
     if(!seed||sheet.open)return;
-    const actions=row?[...row.querySelectorAll('.track-actions > button:not(.phone-track-menu)')]:[];
+    const actions=row?[...row.querySelectorAll('.track-actions > button:not(.phone-track-menu):not(.track-more)')]:[];
     const heading=node('header','phone-sheet-track');
     const cover=node('img','');cover.alt='';cover.src=seed?.artwork||'./spicify-black-192.png';
     const info=node('div','');info.append(node('h3','',seed?.title||t('Actions')),node('p','',seed?.artist||''));
@@ -337,7 +357,14 @@
       addAction(favorites.has(id)?'Retirer des favoris':'Ajouter aux favoris',()=>toggleFavorite(seed));
       addAction('Ajouter à une playlist',()=>choosePlaylist(seed));
       if(!queue.includes(id))addAction('Ajouter à la file d’attente',()=>{queue.push(id);renderQueue();notice(t('Ajouté à la file d’attente'));});
-      if(!seed.local)addAction('Enregistrer hors ligne',()=>downloadTrack(seed).catch(()=>notice(t('Téléchargement impossible.'))));
+      if(!seed.local){
+        const saved=personal.some(item=>item.id==='offline-'+id&&item.size>0);
+        if(saved)sheet.append(button(t('Voir mes téléchargements'),()=>{
+          if(stage.open)stage.close();
+          closeThenNavigate(sheet,()=>{page='library';search.value='';groupSelection=null;view='local';render();});
+        }));
+        else addAction('Enregistrer hors ligne',()=>downloadTrack(seed).catch(()=>notice(t('Téléchargement impossible.'))));
+      }
     }
     if(!seed.local&&window.spicifyShare)sheet.append(button(t('Partager le morceau'),()=>window.spicifyShare('track',seed.id,seed.title,sheet)));
     for(const [kind,label] of [['artists','Voir l’artiste'],['albums','Voir l’album']]){

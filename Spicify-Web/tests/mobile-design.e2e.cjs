@@ -57,6 +57,7 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
        const tabs=[...$('settings-nav').querySelectorAll('button')];
        tabs.find(item=>item.textContent==='Audio et lecture').click();
        const volumeVisible=$('settings-volume').getClientRects().length>0;
+       if([...document.querySelectorAll('.source-quality-select')].some(select=>select.options.length!==7||[...select.options].some(option=>option.disabled)))throw Error('Missing audio preferences');
        const categories=tabs.map(item=>item.textContent);
        const search=$('settings-search');search.value='sécurité';search.dispatchEvent(new Event('input'));
        const result=[...document.querySelectorAll('.settings-category:not([hidden]) h3')].some(item=>item.textContent==='Sécurité');
@@ -85,6 +86,11 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
  await screenshot('accueil-'+suffix);
  await run(async()=>{
    if(!await playTrack(tracks().find(item=>item.title==='Test')))throw Error('Playback failed');
+   if(typeof configureFavoriteButton==='function'&&document.querySelector('.phone-favorite')){
+     const favorite=document.querySelector('.phone-favorite');
+     favorite.click();if(!favorites.has(current)||favorite.textContent!=='♥')throw Error('Mobile favorite was not saved');
+     favorite.click();if(favorites.has(current)||favorite.textContent!=='♡')throw Error('Mobile favorite was not removed');
+   }
    $('fullscreen').click();
  });
  await pause(350);

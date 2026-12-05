@@ -121,6 +121,12 @@ body:not(.authenticated) .phone-mini,body:not(.authenticated) .mobile-navigation
 .phone-ui[data-phone-page=search] .collection:not(.premium-home) .phone-search-tools {max-height:180px;overflow:auto;}
 .phone-ui[data-phone-page=home] :is(#cards,.home-playlist-cards,.intel-recommendations) {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(136px,54%);grid-template-columns:none;gap:10px;overflow-x:auto;scrollbar-width:thin;scroll-snap-type:x proximity;padding:2px 2px 9px;}
 .phone-ui[data-phone-page=home] :is(#cards,.home-playlist-cards,.intel-recommendations) > * {scroll-snap-align:start;min-width:0;}
+.phone-ui[data-phone-page=home] #cards {grid-auto-columns:minmax(136px,49%);gap:14px;}
+.phone-ui #cards .mix-card {padding:0;text-align:start;}
+.phone-ui #cards .mix-art {width:100%;margin:0;}
+.phone-ui #cards .mix-card .track-title {white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
+.phone-ui .phone-mini:has(.phone-favorite) {grid-template-columns:minmax(0,1fr) repeat(3,44px);}
+.phone-ui .phone-mini .phone-favorite {font-size:1.35rem;}
 .phone-ui #resume-card .resume-button {width:100%;min-height:58px;}
 .phone-ui .collection .track-row {grid-template-columns:minmax(0,1fr) var(--phone-touch);column-gap:4px;}
 .phone-ui .collection .track-row > :is(.track-number,.track-source,.track-added,.track-date) {display:none;}

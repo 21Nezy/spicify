@@ -318,15 +318,17 @@
 
   const context = element('div','track-context','');
   context.setAttribute('popover','manual');
+  context.id='track-action-menu';
+  context.setAttribute('aria-label',t('Actions du morceau'));
   document.body.append(context);
-  $('tracks').addEventListener('contextmenu',event=>{
-    const row=event.target.closest('.track-row');
-    if(!row||!context.showPopover) return;
-    event.preventDefault();
-    const actions=[row.querySelector('.track-main'),...row.querySelectorAll('.track-actions button[aria-label]')].filter(Boolean);
+  let anchor,hoverTimer;
+  function showActions(row,x,y,focus){
+    if(!row||!context.showPopover)return;
+    const actions=[row.querySelector('.track-main'),...row.querySelectorAll('.track-actions button:not(.track-more):not(.phone-track-menu)')].filter(Boolean);
     context.replaceChildren(...actions.map((action,index)=>{
-      const label=index===0?t('Lecture'):(action.title||action.getAttribute('aria-label'));
+      const label=index===0?t('Lecture'):(action.title||action.getAttribute('aria-label')||action.textContent);
       const item=element('button','',label);
+      item.type='button';item.disabled=action.disabled;
       item.onclick=()=>{context.hidePopover();action.click();};
       return item;
     }));
@@ -342,11 +344,33 @@
       radio.type='button';radio.onclick=()=>{context.hidePopover();window.spicifyIntelligence?.radio(seed.title,[seed]);};
       context.append(radio);
     }
-    context.style.left=Math.max(8,Math.min(event.clientX,innerWidth-225))+'px';
-    context.style.top=Math.max(8,Math.min(event.clientY,innerHeight-190))+'px';
-    context.showPopover(); context.querySelector('button')?.focus();
+    if(!context.matches(':popover-open'))context.showPopover();
+    context.style.left=Math.max(8,Math.min(x,innerWidth-context.offsetWidth-8))+'px';
+    context.style.top=Math.max(8,Math.min(y,innerHeight-context.offsetHeight-8))+'px';
+    if(focus)context.querySelector('button')?.focus();
+  }
+  const list=$('tracks');
+  function decorateActions(){
+    for(const actions of list.querySelectorAll('.track-actions:not(:has(.track-more))')){
+      const more=element('button','track-more','⋯');more.type='button';
+      more.setAttribute('aria-label',t('Actions du morceau'));more.setAttribute('aria-controls',context.id);
+      const open=focus=>{
+        if(!more.isConnected||document.body.classList.contains('phone-ui'))return;
+        const bounds=more.getBoundingClientRect();anchor=more;showActions(actions.closest('.track-row'),bounds.right+4,bounds.top,focus);
+      };
+      more.onclick=()=>{clearTimeout(hoverTimer);open(true);};
+      more.onpointerenter=event=>{if(event.pointerType==='mouse')hoverTimer=setTimeout(()=>open(false),350);};
+      more.onpointerleave=()=>clearTimeout(hoverTimer);
+      actions.append(more);
+    }
+  }
+  new MutationObserver(decorateActions).observe(list,{childList:true});decorateActions();
+  list.addEventListener('contextmenu',event=>{
+    const row=event.target.closest('.track-row');
+    if(!row||document.body.classList.contains('phone-ui'))return;
+    event.preventDefault();anchor=row.querySelector('.track-more');showActions(row,event.clientX,event.clientY,true);
   });
-  document.addEventListener('pointerdown',event=>{if(!context.contains(event.target)) context.hidePopover?.();});
-  context.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();context.hidePopover();}});
+  document.addEventListener('pointerdown',event=>{if(!context.contains(event.target)&&!event.target.closest('.track-more'))context.hidePopover?.();});
+  context.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();context.hidePopover();anchor?.focus();}});
   render();
 })();

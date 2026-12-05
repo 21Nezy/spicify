@@ -58,7 +58,7 @@ jobs:
 
           with urlopen(base + "/api/health") as response:
               health = json.load(response)
-          assert health["ok"] and health["version"] == "7.60.5" and health["publicCatalogue"], health
+          assert health["ok"] and health["version"] == "7.60.6" and health["publicCatalogue"], health
           assert len(tracks) == 1, "The fixture must be the only indexed audio file"
           with urlopen(Request(base + tracks[0]["url"], headers={"Range": "bytes=0-31"})) as response:
               assert response.status == 206 and len(response.read()) == 32
@@ -66,7 +66,7 @@ jobs:
               assert b"spicify-preview.png" in response.read()
           with urlopen(base + "/sw.js") as response:
               worker = response.read()
-              assert b"ma-musique-mobile-v760" in worker and b"mobile.js?v=760.6" in worker
+              assert b"ma-musique-mobile-v760" in worker and b"mobile.js?v=760.7" in worker
           PY
       - name: Report container logs
         if: failure()

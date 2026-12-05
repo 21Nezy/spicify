@@ -33,7 +33,10 @@ function downloadTrack(track){
   if(pendingDownloads.has(id))return pendingDownloads.get(id);
   const job=(async()=>{
     const saved=personal.find(item=>item.id===id);
-    if(saved?.size>0){notice(t('Disponible hors ligne.'));return;}
+    if(saved?.size>0){
+      const local=await storage('readonly',store=>store.get(id));
+      if(local?.file?.size>0){notice(t('Disponible hors ligne.'));return;}
+    }
     navigator.storage?.persist?.().catch(()=>{});
     notice(t('Téléchargement en cours…'));
     const encoding=playbackEncoding(track,true);
@@ -52,7 +55,7 @@ function downloadTrack(track){
       audioInfo:actual==='original'&&track.audioInfo?{...track.audioInfo,size:file.size}:undefined};
     await storage('readwrite',store=>store.put({...copy,file}));
     personal=[...personal.filter(item=>item.id!==id),copy];
-    render();notice(t('Disponible hors ligne.'));
+    render();window.dispatchEvent(new Event('spicify:downloads-change'));notice(t('Disponible hors ligne.'));
   })().finally(()=>pendingDownloads.delete(id));
   pendingDownloads.set(id,job);return job;
 }
@@ -201,7 +204,7 @@ if (!Array.isArray(favoriteOrder)) favoriteOrder = [];
 function configureFavoriteButton(button, track) {
   const liked = Boolean(track && favorites.has(track.id));
   const label = liked ? t('Retirer des favoris') : t('Ajouter aux favoris');
-  button.textContent = liked ? '✓' : '+';
+  button.textContent = liked ? '♥' : '♡';
   button.title = label;
   button.setAttribute('aria-label',track ? label + ' : ' + track.title : label);
   button.setAttribute('aria-pressed',String(liked));

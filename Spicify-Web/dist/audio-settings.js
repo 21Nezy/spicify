@@ -64,11 +64,11 @@
   const sources=[
     ['auto',label('Automatique','Automatic')],
     ['original',label('Originale','Original')],
-    ['aac96',label('Économique · AAC 96 kb/s','Economy · AAC 96 kbps'),true],
-    ['aac128',label('Normale · AAC 128 kb/s','Normal · AAC 128 kbps'),true],
-    ['aac256',label('Élevée · AAC 256 kb/s','High · AAC 256 kbps'),true],
-    ['mp3320',label('Très élevée · MP3 320 kb/s','Very high · MP3 320 kbps'),true],
-    ['flac',label('Lossless · source originale','Lossless · original source'),true]
+    ['aac96',label('Économique · AAC 96 kb/s','Economy · AAC 96 kbps')],
+    ['aac128',label('Normale · AAC 128 kb/s','Normal · AAC 128 kbps')],
+    ['aac256',label('Élevée · AAC 256 kb/s','High · AAC 256 kbps')],
+    ['mp3320',label('Très élevée · MP3 320 kb/s','Very high · MP3 320 kbps')],
+    ['flac',label('Sans perte · si disponible','Lossless · when available')]
   ];
   const qualityModes=[['wifi','Wi-Fi','Wi-Fi'],['mobile','Données mobiles','Mobile data'],['download','Téléchargements','Downloads']];
   if (!settings.sourceQuality || typeof settings.sourceQuality !== 'object') settings.sourceQuality={};
@@ -87,9 +87,8 @@
   function showSource(info={}){
     for(const {button} of qualityControls)for(const option of button.options){
       const base=sources.find(([id])=>id===option.value)?.[1];
-      option.disabled=!['auto','original'].includes(option.value)&&(!info.qualities?.includes(option.value)||
-        option.value.startsWith('aac')&&!audio.canPlayType('audio/mp4; codecs="mp4a.40.2"'));
-      option.textContent=base+(option.disabled?' · '+label('indisponible','unavailable'):'');
+      const missing=Array.isArray(info.qualities)&&!['auto','original'].includes(option.value)&&!info.qualities.includes(option.value);
+      option.textContent=base+(missing?' · '+label('original utilisé','uses original'):'');
     }
     const kbps=info.bitrate || (info.size&&info.duration ? info.size*8/info.duration : 0);
     const estimate=kbps ? new Intl.NumberFormat(language,{maximumFractionDigits:1}).format(kbps/8000000*3600) : '';

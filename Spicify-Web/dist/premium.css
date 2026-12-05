@@ -108,6 +108,15 @@ footer .timeline {padding-inline:3px; gap:9px;}
 .track-context {position:fixed; margin:0; inset:auto; min-width:170px; max-width:210px; padding:5px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 24px #0007;}
 .track-context button {display:block; width:100%; padding:7px; text-align:left; border-radius:6px;}
 .track-context button:hover {background:var(--raised);}
+.track-context {width:min(252px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 16px);overflow:auto;padding:6px;}
+.track-context button {min-height:34px;padding:7px 10px;}
+.track-context button:disabled {opacity:.55;}
+.track-more {display:none;}
+body:not(.phone-ui) #tracks .track-actions > button:not(.track-more):not(.favorite-button) {display:none;}
+body:not(.phone-ui) #tracks .track-actions .track-more {display:inline-grid;place-items:center;min-width:32px;min-height:32px;font-size:1.15rem;}
+body:not(.phone-ui) #tracks .track-actions {flex-wrap:nowrap;align-items:center;}
+#playing-favorite,#now-favorite {font-size:1.15rem;}
+.favorite-button[aria-pressed=true] {color:var(--accent);}
 .mobile-navigation {display:none;}
 @media (min-width:611px) {
   :root[data-library-mode=icons] .workspace:not(.install-open) {--library-width:64px;}
