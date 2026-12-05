@@ -639,22 +639,27 @@ function updateNow(track) {
   updatePlayingFavorites(track);
   window.dispatchEvent(new CustomEvent('spicify:lyrics-track', {detail:track}));
   window.dispatchEvent(new Event('spicify:mini-update'));
-  if ('mediaSession' in navigator) {
-    navigator.mediaSession.metadata = track && 'MediaMetadata' in window
-      ? new MediaMetadata({ title: track.title, artist: track.artist, album:track.album||'', artwork: [{ src: new URL(track.artwork || './spicify-black-512.png', location.href).href }] })
-      : null;
-  }
+  if (!spicifyIOS || !track) updateMediaMetadata(track);
 }
 
 const mediaSession=navigator.mediaSession;
-if(mediaSession){
+function updateMediaMetadata(track){
+  if(!mediaSession)return;
+  mediaSession.metadata=track&&'MediaMetadata' in window
+    ? new MediaMetadata({title:track.title,artist:track.artist,album:track.album||'',artwork:[{src:new URL(track.artwork||'./spicify-black-512.png',location.href).href}]})
+    : null;
+}
+function bindMediaActions(){
+  if(!mediaSession)return;
+  // Use Safari's native media element controls for direct playback while the page is suspended.
+  const nativeTransport=iosDirectAudio();
   const mediaActions={
-    play:()=>{if(current)resumePlayback();else $('play').click();},
-    pause:pausePlayback,
+    play:nativeTransport?null:()=>{if(current)resumePlayback();else $('play').click();},
+    pause:nativeTransport?null:pausePlayback,
     previoustrack:()=>$('prev').click(),
     nexttrack:()=>$('next').click(),
-    seekbackward:({seekOffset})=>seekFromSystem(audio.currentTime-(seekOffset||10)),
-    seekforward:({seekOffset})=>seekFromSystem(audio.currentTime+(seekOffset||10)),
+    seekbackward:spicifyIOS?null:({seekOffset})=>seekFromSystem(audio.currentTime-(seekOffset||10)),
+    seekforward:spicifyIOS?null:({seekOffset})=>seekFromSystem(audio.currentTime+(seekOffset||10)),
     seekto:({seekTime})=>seekFromSystem(seekTime),
     stop:()=>{pausePlayback();seekFromSystem(0);},
   };
@@ -662,6 +667,7 @@ if(mediaSession){
     try{mediaSession.setActionHandler(action,handler);}catch{}
   }
 }
+bindMediaActions();
 function seekFromSystem(seconds){
   if(!Number.isFinite(audio.duration)||!Number.isFinite(seconds))return;
   discardPreload();stopFade();fadeAttempted=-1;
@@ -697,7 +703,7 @@ async function resumePlayback(){
 function updateMediaSession(duration){
   if(!mediaSession)return;
   try{
-    mediaSession.playbackState=current?(playbackIsActive()?'playing':'paused'):'none';
+    if(!iosDirectAudio())mediaSession.playbackState=current?(playbackIsActive()?'playing':'paused'):'none';
     if(duration>0&&audio.playbackRate>0)mediaSession.setPositionState?.({
       duration,playbackRate:audio.playbackRate,position:Math.max(0,Math.min(duration,audio.currentTime||0)),
     });
@@ -786,7 +792,8 @@ async function playTrack(track, resumeAt = 0, options = {}) {
   failedLoad = null;
   window.spicifyPlayer?.feedback('loading',track);
   window.dispatchEvent(new Event('spicify:before-track-change'));
-  clearDeck(deck);
+  // Assign the next stream directly on iOS so Now Playing keeps its media element.
+  if(!(iosDirectAudio()&&!track.local&&track.url))clearDeck(deck);
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = null;
   current = track.id;
@@ -799,6 +806,7 @@ async function playTrack(track, resumeAt = 0, options = {}) {
     objectUrl = source ? URL.createObjectURL(source) : null;
     notice('');
     assignDeckSource(deck,track,objectUrl, options.original?'original':playbackEncoding(track));
+    if(spicifyIOS)updateMediaMetadata(track);
     requestAnimationFrame(()=>{
       if(signal.aborted||request!==playbackRequest)return;
       updateNow(track);render();
@@ -1725,9 +1733,24 @@ function rememberPosition() {
   if (detail && track) detail.textContent = resumeDetail(track);
 }
 for (const deck of [audio, spareAudio]) {
+  deck.addEventListener('play',()=>{
+    if(deck===audio&&iosDirectAudio()&&!deck.paused&&!failedLoad)audioRecovery.demand(true);
+  });
+  deck.addEventListener('playing',()=>{
+    if(deck===audio&&spicifyIOS&&!deck.paused){
+      // WebKit can recreate its Now Playing session after a pause or a source change.
+      bindMediaActions();
+      updateMediaMetadata(deckTrack.get(deck));
+      updateControls();
+    }
+  });
   deck.addEventListener('timeupdate',()=>{if (deck === audio && !audio.paused && Date.now()-lastSavedAt >= 5000) rememberPosition();});
   deck.addEventListener('pause',()=>{
     if (deck !== audio) return;
+    if(iosDirectAudio()&&deck.paused&&!deck.ended&&!failedLoad&&pendingResume!==playbackRequest&&navigator.audioSession?.state!=='interrupted'){
+      audioRecovery.demand(false);
+      updateControls();
+    }
     if (!deck.ended) stopFade();
     rememberPosition();
     if(view==='home')renderHome();

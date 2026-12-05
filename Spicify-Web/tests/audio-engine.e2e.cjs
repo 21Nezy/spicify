@@ -39,7 +39,7 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   ws.send(JSON.stringify({id:message,method,params}));
  });
  const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})).result;
- await send('Runtime.enable');await send('Page.bringToFront');await send('Page.navigate',{url});
+ await send('Runtime.enable');await send('Page.enable');await send('Page.bringToFront');await send('Page.navigate',{url});
  for(let i=0;i<70;i++){await pause(100);if((await ev("document.body?.classList.contains('authenticated')")).result?.value)break;}
  const assert=require('node:assert/strict');
  const run=async fn=>{const out=await ev("("+fn+")()");if(out.exceptionDetails)throw Error(out.exceptionDetails.exception?.description||out.exceptionDetails.text);return out.result.value;};
@@ -54,6 +54,12 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   Object.defineProperty(navigator,'connection',{configurable:true,value:{effectiveType:'4g',downlink:10,saveData:false}});
   document.querySelector('[data-view=all]').click();
  });
+ }
+ if(process.env.SPICIFY_TEST_IOS_ONLY==='1'){
+  await verifyIosControls();
+  assert.deepEqual(errors,[]);
+  console.log('Commandes système iPhone simulées : vérifiées.');
+  return;
  }
  await preparePage();
  const flow=await run(async()=>{
@@ -126,12 +132,12 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   pausePlayback();
   return {shuffle:true};
  }));
- async function freshPlayback(){
+ async function freshPlayback(ready='true'){
   await send('Page.reload',{ignoreCache:true});
   await send('Page.bringToFront');
   for(let i=0;i<80;i++){
    await pause(100);
-   if((await ev("Boolean(document.body?.classList.contains('authenticated')&&typeof playTrack==='function')")).result?.value){
+   if((await ev("Boolean(document.body?.classList.contains('authenticated')&&typeof playTrack==='function'&&("+ready+"))")).result?.value){
     await preparePage();return;
    }
   }
@@ -214,6 +220,53 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   const after=await send('Runtime.getHeapUsage');
   console.log({soakSeconds:duration,samples:sampled,heapBefore:before.result?.usedSize,heapAfter:after.result?.usedSize});
  }
+ await verifyIosControls();
  assert.deepEqual(errors,[]);
  console.log({flow,rapidChanges:100,pauseResume:50});
+
+ async function verifyIosControls(){
+ await send('Page.addScriptToEvaluateOnNewDocument',{source:`(() => {
+  Object.defineProperty(navigator,'userAgent',{value:'iPhone Safari'});
+  const session=navigator.mediaSession;
+  const setActionHandler=session.setActionHandler.bind(session);
+  window.mediaTestActions=new Map();
+  window.nativeTrackRegistrations=0;
+  session.setActionHandler=(action,handler)=>{
+    setActionHandler(action,handler);
+    window.mediaTestActions.set(action,handler);
+    if(action==='nexttrack')window.nativeTrackRegistrations++;
+  };
+ })();`});
+ await freshPlayback('window.mediaTestActions');
+ await run(async()=>{
+  const assertMedia=(condition,message)=>{if(!condition)throw Error(message);};
+  const wav=tracks().find(track=>track.title==='Piste-0');
+  const next=tracks().find(track=>track.title==='Piste-1');
+  const actions=window.mediaTestActions;
+  console.log('[test audio]','commandes système iPhone simulées');
+  assertMedia(iosDirectAudio(),'Le mode direct iPhone doit être actif');
+  for(const name of ['play','pause','seekbackward','seekforward']){
+    assertMedia(actions.get(name)===null,'Commande native attendue : '+name);
+  }
+  const registration=window.nativeTrackRegistrations;
+  assertMedia(await playTrack(wav),'Lecture initiale');
+  await waitForAudio(()=>window.nativeTrackRegistrations>registration,'réenregistrement des commandes');
+  const firstSource=audio.src;
+  seekFromSystem(2);
+  await waitForAudio(()=>!audio.seeking,'position avant pause');
+  audio.pause();
+  await waitForAudio(()=>!audioRecovery.wantsPlayback(),'pause native');
+  const position=audio.currentTime;
+  await audio.play();
+  await waitForAudio(()=>audioRecovery.wantsPlayback()&&audio.currentTime>position+.15,'reprise native');
+  assertMedia(audio=== $('audio')&&audio.src===firstSource&&audioRecovery.snapshot().context==='direct','La reprise doit conserver la source directe');
+  queue=[next.id];renderQueue();
+  actions.get('nexttrack')();
+  await waitForAudio(()=>current===next.id&&!audio.paused&&navigator.mediaSession.metadata?.title===next.title,'titre suivant');
+  assertMedia(audio=== $('audio')&&audio.src!==firstSource&&spareAudio.paused,'Le suivant doit conserver le lecteur natif');
+  actions.get('previoustrack')();
+  await waitForAudio(()=>current===wav.id&&!audio.paused,'titre précédent');
+  pausePlayback();
+ });
+ }
 })().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});
