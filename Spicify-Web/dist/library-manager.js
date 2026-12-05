@@ -214,11 +214,11 @@
     event.preventDefault();
     const input=$('library-password');
     const password=input.value;input.value='';
-    try{await admin('/login',{method:'POST',body:JSON.stringify({password})});await open();}
+    try{await admin('/login',{method:'POST',body:JSON.stringify({password})});window.dispatchEvent(new Event('spicify:admin-session'));await open();}
     catch(error){status.textContent=error.message;}
   };
   $('library-logout').onclick=async()=>{
-    try{await admin('/logout',{method:'POST'});await open();}
+    try{await admin('/logout',{method:'POST'});window.dispatchEvent(new Event('spicify:admin-session'));await open();}
     catch(error){status.textContent=error.message;}
   };
   async function refresh(reloadCatalogue=false){

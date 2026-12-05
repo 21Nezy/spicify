@@ -6,7 +6,7 @@ for(let i=44;i<wav.length;i+=2)wav.writeInt16LE(Math.round(10000*Math.sin((i-44)
 const server=spawn(process.execPath,['src/server.js'],{cwd:path.join(root,'server'),env:{...process.env,PORT:'0',DATA_DIR:path.join(scratch,'data'),MUSIC_DIR:music,AUTO_SCAN:'false',SPICIFY_DESKTOP:'1',SPICIFY_OPEN_BROWSER:'0'},stdio:['pipe','pipe','pipe']});
 let edge;let ws;let log='';const pause=ms=>new Promise(r=>setTimeout(r,ms));
 server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
-(async()=>{for(let i=0;i<80&&!log.includes('Bibliothèque analysée');i++)await pause(100);const url=log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!url)throw Error(log);
+(async()=>{for(let i=0;i<180&&!log.includes('Bibliothèque analysée');i++)await pause(100);const url=log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!url)throw Error(log||'Le serveur de test ne répond pas');
  const edgeDir=path.join(scratch,'edge'),portFile=path.join(edgeDir,'DevToolsActivePort');
  edge=spawn(process.env.SPICIFY_TEST_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--no-first-run','--remote-debugging-port=0','--user-data-dir='+edgeDir,'about:blank'],{stdio:'ignore',windowsHide:true});
  let port;
@@ -21,10 +21,10 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
  if (!page) throw Error(JSON.stringify(pages.map(item=>[item.type,item.url])));
  ws=new WebSocket(page.webSocketDebuggerUrl);
  await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail;});
- let id=0;const m=new Map();const errors=[];ws.onmessage=({data})=>{const p=JSON.parse(data);if(p.id){m.get(p.id)?.(p);m.delete(p.id);}if(p.method==='Runtime.exceptionThrown'){const d=p.params.exceptionDetails;errors.push(d.exception?.description||d.text);}};
+ let id=0;const m=new Map();const errors=[];const workerErrors=[];ws.onmessage=({data})=>{const p=JSON.parse(data);if(p.id){m.get(p.id)?.(p);m.delete(p.id);}if(p.method==='Runtime.exceptionThrown'){const d=p.params.exceptionDetails;errors.push(d.exception?.description||d.text);}if(p.method==='ServiceWorker.workerErrorReported')workerErrors.push(p.params.errorMessage.errorMessage);};
  const send=(method,params={})=>new Promise(resolve=>{m.set(++id,resolve);ws.send(JSON.stringify({id,method,params}));});
  const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})).result;
- await send('Runtime.enable');await send('Page.bringToFront');await send('Page.navigate',{url});
+ await send('Runtime.enable');await send('ServiceWorker.enable');await send('Page.bringToFront');await send('Page.navigate',{url});
  for(let i=0;i<70;i++){await pause(100);if((await ev("document.body?.classList.contains('authenticated')")).result?.value)break;}
  const assert=require('node:assert/strict');
  const run=async fn=>{
@@ -129,30 +129,54 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
      const playlistSearch=options.length===1&&options[0].textContent==='Mix du soir'&&Boolean(options[0].querySelector('img'));
      options[0].click();await until(()=>view===id);
      const download=$('playlist-tools').querySelector('.phone-playlist-download');
+     settings.sourceQuality.download='mp3320';
+     let triedVariant=false;
+     window.fetch=(url,options)=>{
+       if(String(url).includes('quality=mp3320')){triedVariant=true;return Promise.resolve(new Response(null,{status:404}));}
+       return fetchPage(url,options);
+     };
      download.click();
      await until(()=>personal.some(item=>item.id==='offline-'+fixture.id));
-     const playlistDownload=download.hidden;
+     window.fetch=fetchPage;
+     const playlistDownload=download.hidden&&triedVariant;
+     window.fetch=(url,options)=>String(url).startsWith('/api/admin/library/session')
+       ? Promise.resolve(Response.json({authorized:false})) : fetchPage(url,options);
      tab('profile');
+     await nap();
+     const visitorAccess=$('manage-library').hidden&&!document.querySelector('[data-view=online]')&&
+       ![...document.querySelectorAll('.phone-profile-links button')].some(item=>item.textContent==='Gérer la bibliothèque');
+     window.fetch=(url,options)=>String(url).startsWith('/api/admin/library/session')
+       ? Promise.resolve(Response.json({authorized:true})) : fetchPage(url,options);
+     tab('profile');
+     await until(()=>[...document.querySelectorAll('.phone-profile-links button')].some(item=>item.textContent==='Gérer la bibliothèque'));
+     window.fetch=fetchPage;
      $('fullscreen').click();
      await nap();
      document.querySelector('.phone-stage-actions button:last-child').click();
      const playerMenu=[...document.querySelectorAll('dialog[open].phone-sheet button')].some(item=>item.textContent==='Ajouter à une playlist');
      document.querySelector('dialog[open].phone-sheet').close();await nap();
      $('player-stage').close();await nap();
-     return {match,restored,settingsOpened,currentVersion,newVersion,offline,queueReordered,playlistSearch,playlistDownload,playerMenu,grid:collection.dataset.phoneLayout==='grid'&&read('phone-library-layout',null)==='grid',
+     return {match,restored,settingsOpened,currentVersion,newVersion,offline,queueReordered,playlistSearch,playlistDownload,visitorAccess,playerMenu,grid:collection.dataset.phoneLayout==='grid'&&read('phone-library-layout',null)==='grid',
        tabs:[...document.querySelectorAll('.mobile-navigation button')].map(item=>item.dataset.mobileView)};
    });
-   assert.deepEqual(layout,{match:true,restored:true,settingsOpened:true,currentVersion:true,newVersion:true,offline:true,queueReordered:true,playlistSearch:true,playlistDownload:true,playerMenu:true,grid:true,tabs:['home','search','library','profile']});
+   assert.deepEqual(layout,{match:true,restored:true,settingsOpened:true,currentVersion:true,newVersion:true,offline:true,queueReordered:true,playlistSearch:true,playlistDownload:true,visitorAccess:true,playerMenu:true,grid:true,tabs:['home','search','library','profile']});
    await screenshot('profil-apres');
    const installGuide=await run(async()=>{
      const installer=[...document.querySelectorAll('.phone-profile-links button')].find(item=>item.textContent==='Installer l’appli');
      installer.click();
      const guide=$('guide');
-     for(let turn=0;turn<200&&!navigator.serviceWorker.controller;turn++)await new Promise(resolve=>setTimeout(resolve,80));
+     await Promise.race([navigator.serviceWorker.ready,new Promise(resolve=>setTimeout(resolve,20000))]);
+     for(let turn=0;turn<30&&!navigator.serviceWorker.controller;turn++)await new Promise(resolve=>setTimeout(resolve,80));
+     if(!navigator.serviceWorker.controller){
+       const registrations=await navigator.serviceWorker.getRegistrations();
+       throw Error($('offline-install-status').textContent+' '+JSON.stringify(registrations.map(registration=>({
+         installing:registration.installing?.state,waiting:registration.waiting?.state,active:registration.active?.state
+       }))));
+     }
      const result={open:!guide.hidden,visible:guide.getBoundingClientRect().width>0,downloads:guide.textContent.includes('Téléchargements'),cached:Boolean(navigator.serviceWorker.controller)};
      $('close-guide').click();return result;
    });
-   assert.deepEqual(installGuide,{open:true,visible:true,downloads:true,cached:true});
+   assert.deepEqual(installGuide,{open:true,visible:true,downloads:true,cached:true},workerErrors.join('\n')||undefined);
    await send('Network.enable');
    const offline=await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
    assert.equal(offline.error,undefined);

@@ -15,7 +15,7 @@ function playbackEncoding(track,download=false){
 }
 function streamUrl(track,encoding){
   if(encoding==='original' || !track.url?.startsWith('/api/tracks/'))return track.url;
-  const url=new URL(track.url,location.origin);
+  const url=new URL(track.url,location.href);
   url.searchParams.set('quality',encoding);
   return url.href;
 }
@@ -27,21 +27,34 @@ function assignDeckSource(deck,track,localUrl,encoding=playbackEncoding(track)){
   setDeckTrack(deck,{...track,playbackEncoding:encoding});
   deck.src=localUrl || streamUrl(track,encoding);
 }
-async function downloadTrack(track){
-  if(personal.some(item=>item.id==='offline-'+track.id))return;
-  navigator.storage?.persist?.().catch(()=>{});
-  const encoding=playbackEncoding(track,true);
-  const response=await fetch(streamUrl(track,encoding));
-  if(!response.ok)throw Error();
-  const file=await response.blob();
-  const actual=response.headers.get('X-Spicify-Quality')||'original';
-  const metadata=await soundEngine?.details({...track,playbackEncoding:actual});
-  const copy={...track,id:'offline-'+track.id,local:true,mime:file.type||track.mime,size:file.size,
-      audioInfo:metadata?{...metadata,size:file.size}:undefined};
-  await storage('readwrite',store=>store.put({...copy,file}));
-  const index=personal.findIndex(item=>item.id===copy.id);
-  personal = index<0 ? [...personal,copy] : personal.map((item,i)=>i===index?copy:item);
-  render();notice(t('Disponible hors ligne.'));
+const pendingDownloads=new Map();
+function downloadTrack(track){
+  const id='offline-'+track.id;
+  if(pendingDownloads.has(id))return pendingDownloads.get(id);
+  const job=(async()=>{
+    const saved=personal.find(item=>item.id===id);
+    if(saved?.size>0){notice(t('Disponible hors ligne.'));return;}
+    navigator.storage?.persist?.().catch(()=>{});
+    notice(t('Téléchargement en cours…'));
+    const encoding=playbackEncoding(track,true);
+    const signal=AbortSignal.timeout(120000);
+    const receive=variant=>fetch(streamUrl(track,variant),{signal,cache:'no-store'});
+    let response=await receive(encoding);
+    if(encoding!=='original'&&[400,404,406,415].includes(response.status)){
+      await response.body?.cancel().catch(()=>{});
+      response=await receive('original');
+    }
+    if(!response.ok||response.status===206)throw Error('Audio response unavailable');
+    const file=await response.blob();
+    if(!file.size||!(file.type.startsWith('audio/')||file.type==='application/octet-stream'||!file.type))throw Error('Invalid audio response');
+    const actual=response.headers.get('X-Spicify-Quality')||'original';
+    const copy={...track,id,local:true,mime:file.type.startsWith('audio/')?file.type:track.mime,size:file.size,
+      audioInfo:actual==='original'&&track.audioInfo?{...track.audioInfo,size:file.size}:undefined};
+    await storage('readwrite',store=>store.put({...copy,file}));
+    personal=[...personal.filter(item=>item.id!==id),copy];
+    render();notice(t('Disponible hors ligne.'));
+  })().finally(()=>pendingDownloads.delete(id));
+  pendingDownloads.set(id,job);return job;
 }
 function setDeckTrack(deck,track) {
   deckTrack.set(deck,track);
@@ -599,7 +612,18 @@ function makeTrackRow(track,index,list,manualCollection,canReorder,order,persist
       };
       actions.append(remove);
     }
-    if(!track.local){const dl=element('button','','↓');dl.title=t('Enregistrer hors ligne');dl.onclick=()=>downloadTrack(track).catch(()=>notice('Téléchargement impossible.'));actions.append(dl);}
+    if(!track.local){
+      const saved=personal.some(item=>item.id==='offline-'+track.id&&item.size>0);
+      const dl=element('button','',saved?'✓':'↓');
+      dl.title=t(saved?'Disponible hors ligne.':'Enregistrer hors ligne');dl.setAttribute('aria-label',dl.title);
+      dl.disabled=saved;
+      dl.onclick=async()=>{
+        dl.disabled=true;
+        try{await downloadTrack(track);}catch{notice(t('Téléchargement impossible.'));}
+        finally{dl.disabled=false;}
+      };
+      actions.append(dl);
+    }
 
     if (track.local) {
       const remove = element('button', '', '×');

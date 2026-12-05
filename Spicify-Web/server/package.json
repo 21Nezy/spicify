@@ -1,6 +1,6 @@
 {
   "name": "spicify-prive",
-  "version": "7.60.3",
+  "version": "7.60.4",
   "private": true,
   "description": "Serveur musical privé pour Spicify",
   "main": "src/server.js",

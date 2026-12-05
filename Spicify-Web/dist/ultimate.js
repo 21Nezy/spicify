@@ -144,7 +144,6 @@
     function finish(){save('ultimate-tour-seen',true);dialog.close();}
   }
   const topics=[
-    [copy('Importer et publier','Import and publish'),copy('Bibliothèque Pro affiche les imports en lot et leur statut de publication. Les actions d’administration requièrent un accès autorisé.','Library Pro shows batch imports and publication status. Administrative actions require authorized access.'),()=>go('manage-library')],
     [copy('Compte, sécurité et synchronisation','Account, security and sync'),copy('Ouvre Connect pour vérifier tes appareils, gérer ton compte et consulter le diagnostic de connexion.','Open Connect to check your devices, manage your account and view connection diagnostics.'),()=>go('open-connect')],
     [copy('Écouter hors ligne','Listen offline'),copy('Les titres que tu as téléchargés apparaissent dans Sur cet appareil.','Downloaded tracks appear in On this device.'),localTracks],
     [copy('Son et diagnostics','Audio and diagnostics'),copy('Le diagnostic audio indique l’état du lecteur quand la lecture échoue. Audio Lab affiche le signal du lecteur.','Audio diagnostics show the player state when playback fails. Audio Lab displays the playback signal.'),()=>go('open-audio-lab')],

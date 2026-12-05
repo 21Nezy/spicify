@@ -238,9 +238,7 @@
   menu.ontoggle=()=>{
     if(!menu.open)return;
     $('account-menu-admin').hidden=true;
-    fetch('/api/admin/library/session',{signal:AbortSignal.timeout(3500)})
-      .then(response=>response.ok?response.json():null)
-      .then(result=>{if(menu.open)$('account-menu-admin').hidden=!result?.authorized;}).catch(()=>{});
+    window.spicifyLibraryAuthorized?.().then(authorized=>{if(menu.open)$('account-menu-admin').hidden=!authorized;});
   };
   document.addEventListener('pointerdown',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;});
   document.addEventListener('keydown',event=>{

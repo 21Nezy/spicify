@@ -35,7 +35,7 @@
   }
   document.querySelector('.top-search > span').replaceChildren(icon('search'));
   for (const [id,name] of [['prev','prev'],['next','next']]) $(id).replaceChildren(icon(name));
-  for (const [key,label] of Object.entries({home:'home',all:'songs',albums:'albums',artists:'artists',favorites:'favorite',local:'local',history:'history',online:'online'})) {
+  for (const [key,label] of Object.entries({home:'home',all:'songs',albums:'albums',artists:'artists',favorites:'favorite',local:'local',history:'history'})) {
     const button = document.querySelector('.side [data-view="' + key + '"]');
     const caption = button.textContent.slice(1).trim();
     button.querySelector('span').replaceWith(icon(label));

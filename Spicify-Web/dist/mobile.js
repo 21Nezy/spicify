@@ -70,13 +70,16 @@
     const name=$('account-menu-name').textContent.trim();
     accountName.textContent=name&&name!=='Spicify'?name:t('Profil');
     profile.firstElementChild.textContent=accountName.textContent.slice(0,1).toLocaleUpperCase();
-    const links=[['account-menu-account','Mon compte'],['account-menu-security','Sécurité'],['account-menu-settings','Paramètres'],['open-studio','Studio'],['open-intelligence','Intelligence'],['account-menu-recap','Statistiques'],['open-connect','Appareils Connect'],['manage-library','Gérer la bibliothèque'],['install','Installer l’appli'],['account-menu-logout','Déconnexion']];
+    const links=[['account-menu-account','Mon compte'],['account-menu-security','Sécurité'],['account-menu-settings','Paramètres'],['open-studio','Studio'],['open-intelligence','Intelligence'],['account-menu-recap','Statistiques'],['open-connect','Appareils Connect'],['install','Installer l’appli'],['account-menu-logout','Déconnexion']];
     profileLinks.replaceChildren(...links.flatMap(([id,label])=>{
       const source=$(id);
       return source&&!source.hidden?[button(t(label),()=>source.click())]:[];
     }));
     profileLinks.append(button(t('Téléchargements'),()=>{navigate('library');$('search').value='';document.querySelector('[data-view=local]').click();}));
     const about=node('a','',t('À propos'));about.href='./about.html';profileLinks.append(about);
+    window.spicifyLibraryAuthorized?.().then(authorized=>{
+      if(authorized&&page==='profile'&&about.isConnected)about.before(button(t('Gérer la bibliothèque'),()=>$('manage-library').click()));
+    });
   }
   function navigate(target){
     if(!tabLabels[target])return;
@@ -92,6 +95,7 @@
     scroller.scrollTop=destination?.scroll||0;
     if(target==='search')search.focus();
   }
+  window.addEventListener('spicify:admin-session',()=>{if(page==='profile')updateProfile();});
   for(const b of nav.querySelectorAll('button')){
     b.addEventListener('click',event=>{if(phone.matches){event.stopImmediatePropagation();navigate(b.dataset.mobileView);}},{capture:true});
   }
@@ -325,7 +329,10 @@
     heading.append(cover,info);sheet.replaceChildren(heading);
     for (const action of actions) {
       const label=action.title||action.getAttribute('aria-label');
-      if(label)sheet.append(button(label,()=>{sheet.close();action.click();if(action.classList.contains('favorite-button'))tactile();}));
+      if(label){
+        const choice=button(label,()=>{sheet.close();action.click();if(action.classList.contains('favorite-button'))tactile();});
+        choice.disabled=action.disabled;sheet.append(choice);
+      }
     }
     if(!row){
       const addAction=(label,action)=>sheet.append(button(t(label),()=>{sheet.close();action();}));

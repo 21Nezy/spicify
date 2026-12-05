@@ -10,11 +10,13 @@ La 7.60.2 ajoute un sélecteur de playlists avec recherche et pochettes, l’enr
 
 La 7.60.3 précise l’installation depuis Safari, Chrome et Edge et affiche l’état de préparation du cache. Sur un appareil ayant déjà ouvert la bibliothèque, Spicify affiche directement les téléchargements au démarrage sans réseau quand des titres sont disponibles. Le test Edge coupe le réseau, recharge la page et lit un titre depuis IndexedDB dans les formats téléphone et PC.
 
+La 7.60.4 télécharge le fichier original lorsque la qualité demandée est absente. La commande indique quand le morceau est disponible dans les téléchargements. « En ligne » est retiré de la bibliothèque. L’administration Web reste accessible à l’adresse `/?admin=library` et exige la session administrateur existante. Le menu du profil vérifie cette autorisation avant d’afficher le raccourci.
+
 ## Fichiers et retour arrière
 
 - `dist/mobile.js` et `dist/mobile.css` portent la navigation, la présentation et les actions tactiles.
 - `dist/immersive.js` laisse la version mobile piloter ses gestes. Le chargement des scripts et le cache du service worker sont versionnés dans `dist/index.html` et `dist/sw.js`.
-- `server/package.json` et `server/package-lock.json` identifient le serveur candidat en 7.60.3. La mise à jour ne requiert aucune migration de données.
+- `server/package.json` et `server/package-lock.json` identifient le serveur candidat en 7.60.4. La mise à jour ne requiert aucune migration de données.
 - La branche locale `spicify-mobile-before-760`, au commit `46ccf6c`, permet de reconstruire le candidat précédent. Il suffit de redéployer le code correspondant pour revenir à cette version en conservant la base PostgreSQL, R2 et les profils.
 
 ## Vérifications
