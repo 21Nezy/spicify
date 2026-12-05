@@ -28,6 +28,45 @@ function assignDeckSource(deck,track,localUrl,encoding=playbackEncoding(track)){
   deck.src=localUrl || streamUrl(track,encoding);
 }
 const pendingDownloads=new Map();
+async function fetchDownload(track){
+  const encoding=playbackEncoding(track,true);
+  const signal=AbortSignal.timeout(120000);
+  const receive=variant=>fetch(streamUrl(track,variant),{signal,cache:'no-store'});
+  let response=await receive(encoding);
+  if(encoding!=='original'&&[400,404,406,415].includes(response.status)){
+    await response.body?.cancel().catch(()=>{});
+    response=await receive('original');
+  }
+  if(!response.ok||response.status===206)throw Error('Audio response unavailable');
+  const file=await response.blob();
+  if(!file.size||!(file.type.startsWith('audio/')||file.type==='application/octet-stream'||!file.type))throw Error('Invalid audio response');
+  return {file,encoding:response.headers.get('X-Spicify-Quality')||'original'};
+}
+function audioDownloadName(track,file,encoding){
+  const types={'audio/mpeg':'mp3','audio/mp3':'mp3','audio/mp4':'m4a','audio/aac':'aac','audio/wav':'wav','audio/wave':'wav','audio/x-wav':'wav','audio/flac':'flac','audio/x-flac':'flac','audio/ogg':'ogg','audio/opus':'opus','audio/webm':'webm','audio/aiff':'aiff','audio/x-aiff':'aiff','audio/x-ms-wma':'wma'};
+  const originalExtension=/\.(mp3|m4a|aac|wav|flac|ogg|opus|webm|aif|aiff|wma)$/i.exec(track.filename||'')?.[1];
+  const extension=encoding.startsWith('aac')?'m4a':encoding==='mp3320'?'mp3':types[file.type]||types[track.mime]||originalExtension;
+  const title=[track.artist,track.title].filter(Boolean).join(' - ').replace(/[<>:"/\\|?*\p{Cc}]/gu,' ').trim().slice(0,140).replace(/[. ]+$/,'');
+  return (title||'Spicify')+(extension?'.'+extension:'');
+}
+async function downloadAudioFile(track,button){
+  if(!track||button.disabled)return;
+  button.disabled=true;
+  notice(t('Téléchargement en cours…'));
+  try{
+    const storedId=track.local?track.id:'offline-'+track.id;
+    const saved=track.local||personal.some(item=>item.id===storedId)?await storage('readonly',store=>store.get(storedId)):null;
+    const result=saved?.file?.size?{file:saved.file,encoding:saved.downloadEncoding||'original'}:track.local?null:await fetchDownload(track);
+    if(!result)throw Error('Missing audio file');
+    const url=URL.createObjectURL(result.file);
+    const link=document.createElement('a');
+    link.href=url;link.download=audioDownloadName(track,result.file,result.encoding);link.hidden=true;
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    notice(t('Fichier envoyé aux téléchargements de l’appareil.'));
+  }catch{notice(t('Téléchargement impossible.'));}
+  finally{button.disabled=false;}
+}
 function downloadTrack(track){
   const id='offline-'+track.id;
   if(pendingDownloads.has(id))return pendingDownloads.get(id);
@@ -39,19 +78,8 @@ function downloadTrack(track){
     }
     navigator.storage?.persist?.().catch(()=>{});
     notice(t('Téléchargement en cours…'));
-    const encoding=playbackEncoding(track,true);
-    const signal=AbortSignal.timeout(120000);
-    const receive=variant=>fetch(streamUrl(track,variant),{signal,cache:'no-store'});
-    let response=await receive(encoding);
-    if(encoding!=='original'&&[400,404,406,415].includes(response.status)){
-      await response.body?.cancel().catch(()=>{});
-      response=await receive('original');
-    }
-    if(!response.ok||response.status===206)throw Error('Audio response unavailable');
-    const file=await response.blob();
-    if(!file.size||!(file.type.startsWith('audio/')||file.type==='application/octet-stream'||!file.type))throw Error('Invalid audio response');
-    const actual=response.headers.get('X-Spicify-Quality')||'original';
-    const copy={...track,id,local:true,mime:file.type.startsWith('audio/')?file.type:track.mime,size:file.size,
+    const {file,encoding:actual}=await fetchDownload(track);
+    const copy={...track,id,local:true,mime:file.type.startsWith('audio/')?file.type:track.mime,size:file.size,downloadEncoding:actual,
       audioInfo:actual==='original'&&track.audioInfo?{...track.audioInfo,size:file.size}:undefined};
     await storage('readwrite',store=>store.put({...copy,file}));
     personal=[...personal.filter(item=>item.id!==id),copy];
@@ -627,6 +655,10 @@ function makeTrackRow(track,index,list,manualCollection,canReorder,order,persist
       };
       actions.append(dl);
     }
+
+    const saveFile=element('button','','↓');saveFile.type='button';
+    saveFile.title=t('Télécharger le son');saveFile.setAttribute('aria-label',saveFile.title);
+    saveFile.onclick=()=>downloadAudioFile(track,saveFile);actions.append(saveFile);
 
     if (track.local) {
       const remove = element('button', '', '×');

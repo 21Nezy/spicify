@@ -49,6 +49,28 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    for(let i=0;i<60&&!tracks().length;i++)await new Promise(resolve=>setTimeout(resolve,75));
    if(!tracks().length)throw Error('Missing fixture catalogue');
  });
+ if(process.env.SPICIFY_TEST_FILE_DOWNLOAD==='1'){
+   const folder=path.join(scratch,'downloads');fs.mkdirSync(folder);
+   const permission=await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:folder});
+   assert.equal(permission.error,undefined);
+   await run(async()=>{
+     if(!await playTrack(tracks().find(item=>item.title==='Test')))throw Error('Playback failed');
+     $('fullscreen').click();
+     const button=[...document.querySelectorAll('.phone-stage-actions button')].find(item=>item.textContent==='Télécharger le son');
+     if(!button)throw Error('Missing download button');
+     button.click();
+   });
+   let downloaded;
+   for(let i=0;i<100&&!downloaded;i++){
+     downloaded=fs.readdirSync(folder).find(name=>name.endsWith('Test.wav'));
+     if(!downloaded)await pause(100);
+   }
+   assert.ok(downloaded,'A named WAV file must be written to Downloads');
+   assert.deepEqual(fs.readFileSync(path.join(folder,downloaded)),wav);
+   assert.deepEqual(errors,[]);
+   console.log('Fichier WAV téléchargé sur disque et comparé octet par octet.');
+   return;
+ }
  if(process.env.SPICIFY_TEST_CONNECT_ONLY==='1'){
    for(const [width,height] of [[320,568],[390,844],[1280,840]]){
      await size(width,height);

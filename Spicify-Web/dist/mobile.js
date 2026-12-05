@@ -284,7 +284,8 @@
   }
   window.addEventListener('spicify:mini-update',refreshDownload);
   window.addEventListener('spicify:downloads-change',refreshDownload);
-  extras.append(saveOffline);refreshDownload();
+  const saveFile=button(t('Télécharger le son'),()=>downloadAudioFile(tracks().find(item=>item.id===current),saveFile));
+  extras.append(saveFile,saveOffline);refreshDownload();
   for(const [label,id] of [['File','queue-open'],['Connect','open-connect'],['Paroles','open-lyrics']])extras.append(button(t(label),()=>$(id).click()));
   const stageMenu=button('⋯',()=>showActions(trackList.querySelector('[data-track-id="'+CSS.escape(current||'')+'"]'),current));
   stageMenu.setAttribute('aria-label',t('Actions du morceau'));extras.append(stageMenu);
@@ -354,6 +355,7 @@
     }
     if(!row){
       const addAction=(label,action)=>sheet.append(button(t(label),()=>{sheet.close();action();}));
+      const save=button(t('Télécharger le son'),()=>downloadAudioFile(seed,save));sheet.append(save);
       addAction(favorites.has(id)?'Retirer des favoris':'Ajouter aux favoris',()=>toggleFavorite(seed));
       addAction('Ajouter à une playlist',()=>choosePlaylist(seed));
       if(!queue.includes(id))addAction('Ajouter à la file d’attente',()=>{queue.push(id);renderQueue();notice(t('Ajouté à la file d’attente'));});
