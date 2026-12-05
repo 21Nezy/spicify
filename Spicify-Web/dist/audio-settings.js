@@ -158,6 +158,81 @@
   const storageText=$('storage-info').nextElementSibling;
   const privacyText=storageText.nextElementSibling;
   const about=$('app-version');
+  const installedVersion=document.querySelector('meta[name=spicify-version]')?.content;
+  const updateStatus=element('p','settings-note','');
+  updateStatus.setAttribute('role','status');
+  const checkUpdate=element('button','',label('Rechercher des mises à jour','Check for updates'));
+  const applyUpdate=element('button','',label('Mettre à jour','Update'));
+  checkUpdate.type=applyUpdate.type='button';
+  applyUpdate.hidden=true;
+  const updatePanel=element('div','settings-update','');
+  updatePanel.append(updateStatus,checkUpdate,applyUpdate);
+  const desktop=window.spicifyDesktop;
+  let updateBusy=false, updatePhase='idle';
+  function showUpdate(phase='idle',latest='',progress){
+    updatePhase=phase;
+    const messages={
+      checking:label('Recherche en cours…','Checking for updates…'),
+      current:label('Spicify est à jour.','Spicify is up to date.'),
+      available:label('Version '+latest+' disponible.','Version '+latest+' is available.'),
+      download:label('Téléchargement de la mise à jour…','Downloading the update…')+(Number.isFinite(progress)?' '+progress+' %':''),
+      ready:label('La mise à jour est prête à être installée.','The update is ready to install.'),
+      install:label('Installation de la mise à jour…','Installing the update…'),
+      error:label('Vérification indisponible. Réessaie dans un instant.','Unable to check for updates. Try again shortly.'),
+    };
+    updateStatus.textContent=messages[phase]||'';
+    checkUpdate.disabled=['checking','download','install','ready'].includes(phase);
+    applyUpdate.hidden=!['available','ready'].includes(phase);
+    applyUpdate.textContent=phase==='ready'?label('Redémarrer et installer','Restart and install'):label('Mettre à jour','Update');
+  }
+  function versionParts(version){
+    return typeof version==='string'&&/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version)?version.split('.').map(Number):null;
+  }
+  async function checkForUpdate(){
+    if(updateBusy||checkUpdate.disabled)return;
+    updateBusy=true;showUpdate('checking');
+    try{
+      if(desktop){
+        await desktop.action('check');
+        syncDesktopUpdate(await desktop.state());
+      }else{
+        const url=new URL('./index.html',location.href);
+        url.searchParams.set('spicify-update','1');
+        const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if(!response.ok)throw Error('Update check failed');
+        const page=new DOMParser().parseFromString(await response.text(),'text/html');
+        const version=page.querySelector('meta[name=spicify-version]')?.content;
+        const loaded=versionParts(installedVersion), next=versionParts(version);
+        if(!loaded||!next)throw Error('Missing version');
+        const difference=next.findIndex((component,index)=>component!==loaded[index]);
+        showUpdate(difference>=0&&next[difference]>loaded[difference]?'available':'current',version);
+      }
+    }catch{showUpdate('error');}
+    finally{updateBusy=false;}
+  }
+  function syncDesktopUpdate(state){
+    if(state?.version)about.textContent='Spicify '+state.version+' · Windows';
+    const update=state?.update;
+    if(update)showUpdate(update.phase,update.latest,update.progress);
+    else showUpdate('error');
+  }
+  checkUpdate.onclick=checkForUpdate;
+  applyUpdate.onclick=async()=>{
+    if(updateBusy||!['available','ready'].includes(updatePhase))return;
+    const restart=!desktop||updatePhase==='ready';
+    if(restart&&!audio.paused&&!confirm(label('Mettre à jour maintenant et interrompre la lecture ?','Update now and interrupt playback?')))return;
+    if(restart)rememberPosition();
+    if(!desktop){showUpdate('install');location.reload();return;}
+    updateBusy=true;
+    const action=restart?'install':'download';
+    showUpdate(action);
+    try{await desktop.action(action);syncDesktopUpdate(await desktop.state());}
+    catch{showUpdate('error');}
+    finally{updateBusy=false;}
+  };
+  if(desktop)desktop.onEvent((name,value)=>{
+    if(name==='update')showUpdate(value.phase,value.latest,value.progress);
+  });
   const contact=$('profile-select').closest('section');
   const keyboard=element('dl','settings-keys','');
   for(const [key,caption] of [['Espace',t('Lecture')+' / '+t('Pause')],['←',t('Morceau précédent')],['→',t('Morceau suivant')],['Échap',t('Fermer')],['Ctrl K',t('Palette de commandes')]]){
@@ -186,9 +261,19 @@
     section('Confidentialité','Privacy','M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z',[storageText,$('clear-history')]),
     section('Sécurité','Security','M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z',[element('p','settings-note',label('Les profils Windows partagent la bibliothèque locale. Sur le site public, les listes et favoris de ce navigateur restent sur cet appareil.','Windows profiles share the local music library. On the public site, this browser’s playlists and favorites stay on this device.'))]),
     section('Raccourcis clavier','Keyboard shortcuts','M3 6h18v12H3z M6 10h12M7 14h10',[keyboard]),
-    section('À propos','About','M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M12 11v6m0-10h.01',[about,$('settings-install'),installedNote])
+    section('À propos','About','M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M12 11v6m0-10h.01',[about,updatePanel,$('settings-install'),installedNote])
   ];
   page.replaceChildren(...sectionsToShow);
+  sections.find(({items})=>items.includes(updatePanel)).button.addEventListener('click',()=>{
+    if(desktop){
+      if(updateBusy)return;
+      desktop.state().then(state=>{
+        if(updateBusy)return;
+        syncDesktopUpdate(state);
+        if(updatePhase==='idle')checkForUpdate();
+      }).catch(()=>showUpdate('error'));
+    }else checkForUpdate();
+  });
   let active=sectionsToShow[1];
   function filter(){
     const terms=normalize(search.value.trim()).split(/\s+/).filter(Boolean);

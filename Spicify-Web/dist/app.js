@@ -1445,7 +1445,6 @@ async function checkPrivateSession() {
       await refreshPublicCatalogue();
       window.spicifyCatalogueReady=true;
       if(window.spicifyDesktop)save('desktop-catalogue',catalogue);
-      if(!window.spicifyDesktop)$('app-version').textContent = 'Spicify '+(health.version||'7.50.0')+' · '+(uiLanguage==='en'?'Public library':'Catalogue public');
       document.body.classList.add('public-catalogue','authenticated');
       save('offline-allowed',true);
       renderPlaylists();
@@ -1456,7 +1455,6 @@ async function checkPrivateSession() {
       return;
     }
     const profiles = await api('/api/profiles');
-    $('app-version').textContent='Spicify '+(health.version||'7.50.0')+' · '+(uiLanguage==='en'?'Local server':'Serveur local');
     if (!profiles.some(profile=>profile.id===profileId)) {
       switchProfile('principal');
       return;

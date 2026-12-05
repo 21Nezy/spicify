@@ -58,7 +58,7 @@ jobs:
 
           with urlopen(base + "/api/health") as response:
               health = json.load(response)
-          assert health["ok"] and health["version"] == "7.60.0" and health["publicCatalogue"], health
+          assert health["ok"] and health["version"] == "7.60.1" and health["publicCatalogue"], health
           assert len(tracks) == 1, "The fixture must be the only indexed audio file"
           with urlopen(Request(base + tracks[0]["url"], headers={"Range": "bytes=0-31"})) as response:
               assert response.status == 206 and len(response.read()) == 32

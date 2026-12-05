@@ -89,6 +89,27 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
      const settingsButton=[...profile.querySelectorAll('button')].find(item=>item.textContent==='Paramètres');
      settingsButton.click();
      const settingsOpened=$('settings-dialog').open;
+     const about=[...$('settings-nav').querySelectorAll('button')].find(item=>item.textContent==='À propos');
+     about.click();
+     const updates=document.querySelector('.settings-update');
+     const [check,apply]=updates.querySelectorAll('button');
+     const until=async condition=>{
+       for(let turn=0;turn<40&&!condition();turn++)await new Promise(resolve=>setTimeout(resolve,40));
+       if(!condition())throw Error('Mise à jour : '+updates.textContent);
+     };
+     await until(()=>!check.disabled);
+     const currentVersion=apply.hidden&&updates.textContent.includes('Spicify est à jour');
+     const fetchPage=window.fetch;
+     window.fetch=(url,options)=>String(url).includes('spicify-update=1')
+       ? Promise.resolve(new Response('<meta name="spicify-version" content="7.61.0">'))
+       : fetchPage(url,options);
+     check.click();
+     await until(()=>!check.disabled);
+     const newVersion=!apply.hidden&&updates.textContent.includes('7.61.0');
+     window.fetch=(url,options)=>String(url).includes('spicify-update=1')?Promise.reject(Error('offline')):fetchPage(url,options);
+     check.click();await until(()=>!check.disabled);
+     const offline=apply.hidden&&updates.textContent.includes('Vérification indisponible');
+     window.fetch=fetchPage;
      $('settings-dialog').close();await nap();
      tab('library');
      queue=tracks().slice(0,2).map(item=>item.id);
@@ -97,10 +118,10 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
      const queueReordered=queue[0]===next;
      $('queue-dialog').close();await nap();
      tab('profile');
-     return {match,restored,settingsOpened,queueReordered,grid:collection.dataset.phoneLayout==='grid'&&read('phone-library-layout',null)==='grid',
+     return {match,restored,settingsOpened,currentVersion,newVersion,offline,queueReordered,grid:collection.dataset.phoneLayout==='grid'&&read('phone-library-layout',null)==='grid',
        tabs:[...document.querySelectorAll('.mobile-navigation button')].map(item=>item.dataset.mobileView)};
    });
-   assert.deepEqual(layout,{match:true,restored:true,settingsOpened:true,queueReordered:true,grid:true,tabs:['home','search','library','profile']});
+   assert.deepEqual(layout,{match:true,restored:true,settingsOpened:true,currentVersion:true,newVersion:true,offline:true,queueReordered:true,grid:true,tabs:['home','search','library','profile']});
    await screenshot('profil-apres');
  }
  assert.deepEqual(errors,[]);
