@@ -160,6 +160,7 @@ body:not(.phone-ui) #tracks .track-actions > button:not(.track-more):not(.favori
 body:not(.phone-ui) #tracks .track-actions .track-more {display:inline-grid;place-items:center;min-width:32px;min-height:32px;font-size:1.15rem;}
 body:not(.phone-ui) #tracks .track-actions {flex-wrap:nowrap;align-items:center;}
 #playing-favorite,#now-favorite {font-size:1.15rem;}
+footer .playing-actions {display:none;}
 .favorite-button[aria-pressed=true] {color:var(--accent);}
 .mobile-navigation {display:none;}
 @media (min-width:611px) {
