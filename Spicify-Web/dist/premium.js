@@ -187,20 +187,8 @@
     button.onclick=action;
     return button;
   }
-  function groups(kind, library) {
-    const result = new Map();
-    for (const track of library) {
-      const name = kind === 'albums' ? track.album : track.artist;
-      if (!name) continue;
-      const key = normalize(kind === 'albums' ? name + ' · ' + track.artist : name);
-      if (!result.has(key)) result.set(key,{name,tracks:[]});
-      result.get(key).tracks.push(track);
-    }
-    return [...result.values()];
-  }
-  function selectGroup(kind,group) {
-    view=kind; groupSelection=group; search.value=''; render();
-  }
+  const groups=(kind,library)=>window.spicifyNavigation.groups(kind,library);
+  const selectGroup=(kind,group)=>window.spicifyNavigation.open(kind,group);
   function groupCard(kind,group) {
     const track=group.tracks.find(track=>track.artwork) || group.tracks[0];
     const hint=kind==='albums' ? track.artist : group.tracks.length + text(' titre(s)',' song(s)');
@@ -312,6 +300,7 @@
       $('count').textContent=String(entries.length);
     }
     const group=groupView?groupSelection:null;
+    window.spicifyNavigation.groupDetails(view,group);
     const list=searching?null:activePlaylist();
     tint(header,group?.tracks.find(track=>track.artwork)?.artwork || (list ? playlistCover(list) : null));
     const page=(searching?'search':view)+String(group?.name||'');
@@ -341,6 +330,18 @@
       item.onclick=()=>{context.hidePopover();action.click();};
       return item;
     }));
+    const track=tracks().find(item=>!item.local&&item.id===row.dataset.trackId);
+    if(track){
+      const share=element('button','','Partager le morceau');
+      share.type='button';share.onclick=()=>{context.hidePopover();window.spicifyShare?.('track',track.id,track.title);};
+      context.append(share);
+    }
+    const seed=tracks().find(item=>item.id===row.dataset.trackId);
+    if(seed){
+      const radio=element('button','','Lancer la radio du morceau');
+      radio.type='button';radio.onclick=()=>{context.hidePopover();window.spicifyIntelligence?.radio(seed.title,[seed]);};
+      context.append(radio);
+    }
     context.style.left=Math.max(8,Math.min(event.clientX,innerWidth-225))+'px';
     context.style.top=Math.max(8,Math.min(event.clientY,innerHeight-190))+'px';
     context.showPopover(); context.querySelector('button')?.focus();

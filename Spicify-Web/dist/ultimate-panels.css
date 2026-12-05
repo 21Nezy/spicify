@@ -1,0 +1,30 @@
+.ultimate-panel {
+  color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:1.15rem;
+  width:min(660px,calc(100% - 24px));max-height:calc(100dvh - 28px);padding:clamp(.9rem,3vw,1.55rem);
+}
+.ultimate-panel::backdrop {background:#0b0a10a3;}
+.ultimate-panel header,.ultimate-actions {display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;}
+.ultimate-panel header {justify-content:space-between;margin-block-end:1rem;}
+.ultimate-panel :is(h2,h3,p) {margin:0;}
+.ultimate-panel h2 {font-size:clamp(1.25rem,4vw,1.7rem);}
+.ultimate-panel p {color:var(--muted);line-height:1.5;}
+.ultimate-content,.ultimate-topics,.ultimate-grid {display:grid;gap:.7rem;}
+.ultimate-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+.ultimate-field {display:grid;align-content:start;gap:.45rem;padding:.7rem;background:var(--raised);border-radius:.65rem;}
+.ultimate-field :is(select,input[type=search]) {min-width:0;width:100%;padding:.55rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:.45rem;}
+.ultimate-field input[type=checkbox] {width:1.15rem;height:1.15rem;accent-color:var(--accent);}
+.ultimate-panel button,#ultimate-tour-entry,.ultimate-help-button {
+  padding:.55rem .75rem;min-height:40px;color:var(--ink);background:var(--raised);
+  border:1px solid var(--line);border-radius:.6rem;
+}
+.ultimate-panel button.ultimate-primary {color:var(--panel);background:var(--ink);}
+.ultimate-panel button:disabled {opacity:.55;}
+.ultimate-panel :focus-visible,#open-ultimate-control:focus-visible {outline:2px solid var(--accent);outline-offset:3px;}
+.ultimate-topics article {display:grid;gap:.35rem;justify-items:start;padding:.75rem;border:1px solid var(--line);border-radius:.65rem;}
+.ultimate-topics h3 {font-size:1rem;}
+#ultimate-tour-entry {margin-block-start:.4rem;font-size:.86rem;}
+@media(max-width:610px){
+  #open-ultimate-control {min-width:44px;min-height:44px;}
+  .ultimate-panel {max-height:calc(100dvh - max(24px,env(safe-area-inset-top)) - env(safe-area-inset-bottom));}
+}
+@media(max-width:365px){.ultimate-grid {grid-template-columns:1fr;}}

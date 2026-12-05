@@ -16,7 +16,10 @@ class Client{
   }
   if(sql==='BEGIN'||sql==='ROLLBACK'||sql.startsWith('CREATE TABLE'))return {};
   const values=this.values||records();
-  if(sql.startsWith('SELECT data'))return {rows:(args.length?[values[args[0]]].filter(Boolean):Object.values(values)).map(data=>({data}))};
+  if(sql.startsWith('SELECT data')){
+   if(process.env.SPICIFY_COUNT_CATALOG==='1'&&!args.length)process.send?.({type:'catalog-read'});
+   return {rows:(args.length?[values[args[0]]].filter(Boolean):Object.values(values)).map(data=>({data}))};
+  }
   if(sql.startsWith('INSERT INTO')){
    if(fs.existsSync(path.join(root,'fail-db')))throw Error('fixture write failure');
    values[args[0]]=JSON.parse(args[2]);
@@ -32,8 +35,17 @@ class Pool extends Client{
 }
 const Command=kind=>class{constructor(input){this.kind=kind;this.input=input;}};
 const aws={
- PutObjectCommand:Command('put'),GetObjectCommand:Command('get'),HeadObjectCommand:Command('get'),DeleteObjectCommand:Command('delete'),
+ PutObjectCommand:Command('put'),GetObjectCommand:Command('get'),HeadObjectCommand:Command('get'),DeleteObjectCommand:Command('delete'),ListObjectsV2Command:Command('list'),
  S3Client:class{async send(command){
+  if(command.kind==='list'){
+   const {Prefix,MaxKeys,ContinuationToken}=command.input, directory=path.join(root,Prefix);
+   const names=fs.existsSync(directory)?fs.readdirSync(directory).sort():[];
+   const start=Number(ContinuationToken||0),selected=names.slice(start,start+MaxKeys);
+   return {Contents:selected.map(name=>{
+    const stat=fs.statSync(path.join(directory,name));
+    return {Key:Prefix+name,Size:stat.size,LastModified:stat.mtime};
+   }),NextContinuationToken:start+selected.length<names.length?String(start+selected.length):undefined};
+  }
   const {Key,Body,Range}=command.input,filename=path.join(root,Key);
   if(command.kind==='put'){
    if(Key.includes('/covers/')&&fs.existsSync(path.join(root,'fail-cover')))throw Error('fixture cover failure');

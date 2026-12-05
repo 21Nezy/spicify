@@ -25,6 +25,8 @@ async function desktopAvailable(){
  return desktopReleasePending;
 }
 const {rateLimit} = require('express-rate-limit');
+const {version}=require('../package.json');
+const operations=require('./operations')(version);
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -70,7 +72,7 @@ db.exec(`
  );
 `);
 db.transaction(() => {
- for(const [name,type] of [['genre','TEXT'],['bpm','REAL'],['musical_key','TEXT'],['tags_indexed','INTEGER NOT NULL DEFAULT 0']]){
+ for(const [name,type] of [['genre','TEXT'],['bpm','REAL'],['musical_key','TEXT'],['album_details','TEXT'],['tags_indexed','INTEGER NOT NULL DEFAULT 0']]){
   if(!db.pragma('table_info(tracks)').some(column=>column.name===name))db.exec('ALTER TABLE tracks ADD COLUMN '+name+' '+type);
  }
  if (!db.pragma('table_info(playlists)').some(column=>column.name==='cover')) db.exec('ALTER TABLE playlists ADD COLUMN cover TEXT');
@@ -112,7 +114,10 @@ if (fs.existsSync(migrationMarker)) {
 }
 
 function publicTrack(row) {
+ const albumDetails = row.album_details ? JSON.parse(row.album_details) : {};
  return { id: row.id, title: row.title, artist: row.artist, album: row.album,
+   year:albumDetails.year, discNumber:albumDetails.discNumber, trackNumber:albumDetails.trackNumber,
+   albumArtist:albumDetails.albumArtist, guestArtists:albumDetails.guestArtists,
    duration: row.duration, genre:row.genre||'', bpm:row.bpm, musicalKey:row.musical_key, size: row.size, addedAt: row.added_at, filename: path.basename(row.file_path), local: false, url: `/api/tracks/${encodeURIComponent(row.id)}/stream`,
    artwork: row.artwork ? `/api/tracks/${encodeURIComponent(row.id)}/artwork` : null };
 }
@@ -122,7 +127,10 @@ function mimeFor(file) {
 }
 let scanInProgress;
 function scanLibrary() {
- if (!scanInProgress) scanInProgress = indexLibrary().finally(() => { scanInProgress = null; });
+ if (!scanInProgress) scanInProgress = indexLibrary().finally(() => {
+  scanInProgress = null;
+  managedLibrary.invalidateCatalogue();
+ });
  return scanInProgress;
 }
 async function indexLibrary() {
@@ -138,22 +146,18 @@ async function indexLibrary() {
   }
  }
  await walk(MUSIC_DIR);
- const upsert = db.prepare(`INSERT INTO tracks(id,file_path,title,artist,album,duration,mime,mtime,size,artwork,genre,bpm,musical_key,tags_indexed)
- VALUES(@id,@file_path,@title,@artist,@album,@duration,@mime,@mtime,@size,@artwork,@genre,@bpm,@musicalKey,@tagsIndexed)
- ON CONFLICT(file_path) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,mime=excluded.mime,mtime=excluded.mtime,size=excluded.size,artwork=COALESCE(excluded.artwork,tracks.artwork),genre=excluded.genre,bpm=excluded.bpm,musical_key=excluded.musical_key,tags_indexed=excluded.tags_indexed`);
+ const upsert = db.prepare(`INSERT INTO tracks(id,file_path,title,artist,album,duration,mime,mtime,size,artwork,genre,bpm,musical_key,album_details,tags_indexed)
+ VALUES(@id,@file_path,@title,@artist,@album,@duration,@mime,@mtime,@size,@artwork,@genre,@bpm,@musicalKey,@albumDetails,2)
+ ON CONFLICT(file_path) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,duration=excluded.duration,mime=excluded.mime,mtime=excluded.mtime,size=excluded.size,artwork=COALESCE(excluded.artwork,tracks.artwork),genre=excluded.genre,bpm=excluded.bpm,musical_key=excluded.musical_key,album_details=excluded.album_details,tags_indexed=excluded.tags_indexed`);
  for (const file of found) {
   try {
    const stat = await fs.promises.stat(file); const id = trackId(file);
-   const old = db.prepare('SELECT mtime,size,artwork,genre,bpm,musical_key,tags_indexed FROM tracks WHERE file_path=?').get(file);
+   const old = db.prepare('SELECT title,artist,album,duration,mtime,size,artwork,genre,bpm,musical_key,album_details,tags_indexed FROM tracks WHERE file_path=?').get(file);
    let title = path.basename(file, path.extname(file)), artist = 'Artiste inconnu', album = '', duration = 0, artwork = old?.artwork || null;
-   let genre=old?.genre||'',bpm=old?.bpm||null,musicalKey=old?.musical_key||null,tagsIndexed=1;
+   let genre=old?.genre||'',bpm=old?.bpm||null,musicalKey=old?.musical_key||null,albumDetails=old?.album_details||null;
    const changed=!old||old.mtime!==Math.trunc(stat.mtimeMs)||old.size!==stat.size;
-   if(!changed&&old.tags_indexed)continue;
-   if(changed||!old?.tags_indexed){
-    if(old&&!changed){
-     const prior=db.prepare('SELECT title,artist,album,duration FROM tracks WHERE file_path=?').get(file);
-     ({title,artist,album,duration}=prior);
-    }
+   if(!changed&&old.tags_indexed>=2)continue;
+   if(!changed)({title,artist,album,duration}=old);
     try {
      const meta = await mm.parseFile(file, {duration:true, skipCovers:!changed});
      if(changed){
@@ -163,14 +167,20 @@ async function indexLibrary() {
      genre=meta.common.genres?.join(', ')||'';
      bpm=Number.isFinite(meta.common.bpm)&&meta.common.bpm>0?meta.common.bpm:null;
      musicalKey=typeof meta.common.key==='string'?meta.common.key.slice(0,40):null;
+     const position=value=>Number.isSafeInteger(value)&&value>0&&value<=999?value:null;
+     albumDetails=JSON.stringify({
+      year:Number.isSafeInteger(meta.common.year)&&meta.common.year>=1900&&meta.common.year<=new Date().getFullYear()?meta.common.year:null,
+      albumArtist:typeof meta.common.albumArtist==='string'?meta.common.albumArtist.trim().slice(0,160):'',
+      discNumber:position(meta.common.disk?.no),trackNumber:position(meta.common.track?.no),
+      guestArtists:(meta.common.artists||[]).filter(name=>typeof name==='string'&&name&&name!==artist).slice(0,12).map(name=>name.trim().slice(0,160))
+     });
      const pic = meta.common.picture?.[0];
      if (pic?.data?.length && pic.data.length < 12 * 1024 * 1024) {
       const ext = (pic.format || 'image/jpeg').includes('png') ? '.png' : '.jpg';
       const target = path.join(DATA_DIR,'artwork',id+ext); await fs.promises.writeFile(target,pic.data); artwork = target;
      }
     } catch (e) { console.warn('Métadonnées ignorées pour', path.basename(file), e.message); }
-   }
-   upsert.run({id,file_path:file,title,artist,album,duration,mime:mimeFor(file),mtime:Math.trunc(stat.mtimeMs),size:stat.size,artwork,genre,bpm,musicalKey,tagsIndexed});
+   upsert.run({id,file_path:file,title,artist,album,duration,mime:mimeFor(file),mtime:Math.trunc(stat.mtimeMs),size:stat.size,artwork,genre,bpm,musicalKey,albumDetails});
   } catch (e) { console.warn('Fichier ignoré:', file, e.message); }
  }
  // Keep playlist and history references if a file is moved or temporarily missing.
@@ -193,9 +203,12 @@ app.disable('x-powered-by');
 const publicReadLimit=rateLimit({windowMs:60_000,limit:360,standardHeaders:'draft-7',legacyHeaders:false,
  keyGenerator:()=> 'public-metadata',validate:{xForwardedForHeader:false}});
 app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests:null, defaultSrc:["'self'"], scriptSrc:["'self'"], styleSrc:["'self'","'unsafe-inline'"], imgSrc:["'self'","data:","blob:"], mediaSrc:["'self'","blob:"], connectSrc:publicMode?["'self'"]:["'self'",'https://*.onrender.com'], objectSrc:["'none'"], baseUri:["'self'"], frameAncestors:["'none'"] } }, crossOriginResourcePolicy:{policy:'same-origin'} }));
-const managedLibrary=libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile});
-managedLibrary.setup(app,express);
-const connectReady=mountConnect(app,express,{db,publicMode});
+app.use('/api',operations.middleware);
+const managedLibrary=libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile,operations});
+const socialAdmin={};
+managedLibrary.setup(app,express,socialAdmin);
+const connectReady=mountConnect(app,express,{db,publicMode,publicTracks:publicMode?()=>managedLibrary.list():null,
+ publishedAudioSize:managedLibrary.publishedAudioSize,socialAdmin});
 app.use('/api', (req,res,next) => {
  res.set('Cache-Control', 'no-store');
  if (publicMode) {
@@ -255,9 +268,9 @@ app.get('/api/library/duplicates', async (req,res,next) => {
 
 app.get('/api/tracks',async(req,res,next)=>{
  try{
-  const rows=await managedLibrary.list();
+  const {body,etag}=await managedLibrary.catalogueSnapshot();
   if(publicMode)res.set('Cache-Control','private, no-cache');
-  res.json(rows);
+  res.set('ETag',etag).type('json').send(body);
  }catch(error){next(error);}
 });
 app.post('/api/library/scan',async(req,res,next)=>{try{await scanLibrary();res.json({ok:true,count:db.prepare('SELECT count(*) n FROM tracks').get().n});}catch(error){next(error);}});
@@ -266,6 +279,7 @@ app.patch('/api/tracks/:id', (req,res) => {
  if (![title,artist,album].every(value => typeof value === 'string' && value.length <= 200) || !title.trim()) return res.status(400).json({error:'Titre requis et 200 caractères maximum par champ.'});
  const result = db.prepare('UPDATE tracks SET title=?,artist=?,album=? WHERE id=?').run(title.trim(),artist.trim(),album.trim(),req.params.id);
  if (!result.changes) return res.sendStatus(404);
+ managedLibrary.invalidateCatalogue();
  res.json({ok:true});
 });
 const qualityFolder = '_spicify-quality';
@@ -526,7 +540,7 @@ app.post('/api/profile-backup',(req,res)=>{
  });
  tx();res.json({ok:true});
 });
-app.get('/api/health',(req,res)=>res.json({ok:true,publicCatalogue:publicMode,libraryCloud:managedLibrary.publicAvailable,connectReady,scanning:Boolean(scanInProgress)}));
+app.get('/api/health',(req,res)=>res.json({ok:true,version,publicCatalogue:publicMode,libraryCloud:managedLibrary.publicAvailable,connectReady,scanning:Boolean(scanInProgress)}));
 app.get('/api/desktop-release',async(req,res)=>{
  if(!publicMode)return res.sendStatus(404);
  res.set('Cache-Control','public, max-age=60').json({available:await desktopAvailable()});
@@ -544,7 +558,6 @@ app.use('/api', (req,res) => res.status(404).json({error:'Action inconnue.'}));
 app.use((error,req,res,next) => {
  if (res.headersSent) return next(error);
  const status = error.status >= 400 && error.status < 500 ? error.status : 500;
- if (status === 500) console.error(error);
  res.status(status).json({error:status === 500 ? 'Erreur du serveur local.' : 'Requête invalide.'});
 });
 

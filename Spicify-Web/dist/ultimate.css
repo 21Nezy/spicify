@@ -34,20 +34,20 @@
 @media (max-width: 610px) {
   #tracks[data-windowed] .track-source { display: none; }
 }
-:root[data-theme=light] #intelligence-dialog {
+:root[data-theme=light] #intelligence-page {
   color: var(--ink);
   background: var(--panel);
   border-color: var(--line);
 }
-:root[data-theme=light] :is(#intelligence-dialog button, .intel-heading button, .intel-field :is(input, select), .intel-form, .intel-metric, .intel-rank, .intel-chart) {
+:root[data-theme=light] :is(#intelligence-page button, .intel-heading button, .intel-field :is(input, select), .intel-form, .intel-metric, .intel-rank, .intel-chart) {
   background: var(--raised);
   border-color: var(--line);
   color: var(--ink);
 }
-:root[data-theme=light] :is(#intelligence-dialog,.intel-heading) button:hover:not(:disabled) {
+:root[data-theme=light] :is(#intelligence-page,.intel-heading) button:hover:not(:disabled) {
   background: var(--line);
 }
-:root[data-theme=light] #intelligence-dialog :is(button[aria-pressed=true], .intel-primary) {
+:root[data-theme=light] #intelligence-page :is(button[aria-pressed=true], .intel-primary) {
   background: #e3cbff;
   border-color: #966ac3;
   color: #241834;

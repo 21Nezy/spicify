@@ -1,0 +1,72 @@
+name: Spicify candidate validation
+
+on:
+  push:
+    branches: [ultimate-750-rc2]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Spicify-Web/.dockerignore
+            /Spicify-Web/Dockerfile
+            /Spicify-Web/dist/
+            /Spicify-Web/server/
+            /Spicify-Web/public-music/.gitkeep
+      - name: Build with a generated audio fixture
+        run: |
+          python3 - <<'PY'
+          import math
+          import struct
+          import wave
+          with wave.open("Spicify-Web/public-music/Signal de test.wav", "wb") as track:
+              track.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+              track.writeframes(b"".join(struct.pack("<h", int(4000 * math.sin(i * 2 * math.pi * 440 / 8000)))
+                                        for i in range(16000)))
+          PY
+          docker build --tag spicify-candidate ./Spicify-Web
+          docker run --detach --name spicify-test --publish 127.0.0.1:3100:3100 --env PORT=3100 spicify-candidate
+      - name: Verify the HTTP entry points and audio ranges
+        run: |
+          python3 - <<'PY'
+          import json
+          import time
+          from urllib.request import Request, urlopen
+
+          base = "http://127.0.0.1:3100"
+          for attempt in range(40):
+              try:
+                  with urlopen(base + "/api/tracks", timeout=2) as response:
+                      tracks = json.load(response)
+                  if tracks:
+                      break
+              except OSError:
+                  pass
+              time.sleep(1)
+          else:
+              raise SystemExit("Synthetic catalogue did not start")
+
+          with urlopen(base + "/api/health") as response:
+              health = json.load(response)
+          assert health["ok"] and health["version"] == "7.50.0" and health["publicCatalogue"], health
+          assert len(tracks) == 1, "The fixture must be the only indexed audio file"
+          with urlopen(Request(base + tracks[0]["url"], headers={"Range": "bytes=0-31"})) as response:
+              assert response.status == 206 and len(response.read()) == 32
+          with urlopen(base + "/about.html") as response:
+              assert b"spicify-preview.png" in response.read()
+          with urlopen(base + "/sw.js") as response:
+              assert b"ma-musique-ultimate-v750" in response.read()
+          PY
+      - name: Report container logs
+        if: failure()
+        run: docker logs spicify-test

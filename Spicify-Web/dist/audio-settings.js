@@ -209,10 +209,18 @@
   }
   search.oninput=filter;
   filter();
+  window.spicifySettings={add(id,fr,en,description,actions){
+    const buttons=actions.map(([title,run])=>{
+      const button=element('button','',title);button.type='button';button.onclick=run;return button;
+    });
+    const category=section(fr,en,'M4 5h16v14H4z M8 9h8 M8 13h8',[element('p','settings-note',description),...buttons]);
+    category.dataset.settingsId=id;page.append(category);filter();
+  }};
 
   const canvas=$('audio-visualizer'), draw=canvas.getContext('2d');
   let frame=0, previous=0, frequencies, wave;
-  const onScreen=()=>stage.open && !stage.classList.contains('focus-mode') && settings.visualizer!=='off' && !document.hidden;
+  const onScreen=()=>stage.open && !stage.classList.contains('focus-mode') && stage.dataset.mode!=='ambient' &&
+    settings.visualizer!=='off' && !document.hidden;
   function syncVisualizer(){
     canvas.hidden=!onScreen();
     $('visualizer-note').hidden=canvas.hidden||Boolean(soundEngine.analyser);
@@ -260,6 +268,7 @@
   }
   $('fullscreen').addEventListener('click',()=>{soundEngine.prepare();syncVisualizer();});
   $('stage-focus').addEventListener('click',syncVisualizer);
+  window.addEventListener('spicify:stage-mode',syncVisualizer);
   stage.addEventListener('close',syncVisualizer);
   document.addEventListener('visibilitychange',syncVisualizer);
   let infoRequest=0;
