@@ -322,7 +322,7 @@
   context.setAttribute('aria-label',t('Actions du morceau'));
   document.body.append(context);
   let anchor,hoverTimer;
-  const actionHoverDelay=6000;
+  const actionHoverDelay=3000;
   function showActions(row,x,y,focus){
     if(!row||!context.showPopover)return;
     const actions=[row.querySelector('.track-main'),...row.querySelectorAll('.track-actions button:not(.track-more):not(.phone-track-menu)')].filter(Boolean);

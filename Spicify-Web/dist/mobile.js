@@ -224,7 +224,6 @@
     }
     write();
     if(page==='search')searches();
-    configureFavoriteButton(favorite,tracks().find(item=>item.id===current));
     for(const filter of filterRow.querySelectorAll('[data-phone-filter]'))filter.setAttribute('aria-pressed',String(filter.dataset.phoneFilter===view));
     const list=activePlaylist();
     const listIds=new Set(list?.ids||[]);
@@ -253,17 +252,22 @@
   }
   viewport?.addEventListener('resize',keyboard);
   document.addEventListener('focusin',keyboard);document.addEventListener('focusout',()=>requestAnimationFrame(keyboard));
+  let miniState;
   function update(){
     if(!phone.matches)return;
-    title.textContent=$('playing').textContent;artist.textContent=$('artist').textContent;
-    bar.hidden=!current;
     const url=$('player-artwork').querySelector('img')?.src;
-    if(url&&image.src!==url)image.src=url;
-    play.textContent=playbackIsActive()?'Ⅱ':'▶';
-    play.setAttribute('aria-label',playbackIsActive()?'Pause':'Lecture');
-    configureFavoriteButton(favorite,tracks().find(item=>item.id===current));
+    const playing=playbackIsActive(),name=$('playing').textContent,creator=$('artist').textContent;
+    const state=JSON.stringify([current,playing,name,creator,url,favorites.has(current)]);
+    if(state!==miniState){
+      miniState=state;
+      title.textContent=name;artist.textContent=creator;bar.hidden=!current;
+      if(url&&image.src!==url)image.src=url;
+      play.textContent=playing?'Ⅱ':'▶';play.setAttribute('aria-label',t(playing?'Pause':'Lecture'));
+      configureFavoriteButton(favorite,tracks().find(item=>item.id===current));
+    }
     progress.value=audio.duration>0&&Number.isFinite(audio.duration)?audio.currentTime/audio.duration:0;
-    remaining.textContent=audio.duration>0&&Number.isFinite(audio.duration)?'−'+formatTime(Math.max(0,audio.duration-audio.currentTime)):'';
+    const time=audio.duration>0&&Number.isFinite(audio.duration)?'−'+formatTime(Math.max(0,audio.duration-audio.currentTime)):'';
+    if(remaining.textContent!==time)remaining.textContent=time;
   }
   const remaining=node('output','phone-remaining');
   $('stage-time').after(remaining);

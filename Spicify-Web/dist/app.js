@@ -785,7 +785,6 @@ function updateControls() {
   if(!window.spicifyPlayer?.seeking('seek'))$('elapsed').textContent = formatTime(audio.currentTime);
   $('duration').textContent = formatTime(duration);
   if(!window.spicifyPlayer)$('play').textContent = audio.paused ? '▶' : 'Ⅱ';
-  window.spicifyPlayer?.controls();
   $('play').setAttribute('aria-label', audio.paused ? t('Lecture') : t('Pause'));
   $('stage-play').dataset.playing = String(!audio.paused);
   $('stage-play').setAttribute('aria-label', $('play').getAttribute('aria-label'));

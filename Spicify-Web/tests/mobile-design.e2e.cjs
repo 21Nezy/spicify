@@ -86,13 +86,14 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
      const enter=()=>button.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
      const leave=()=>button.dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}));
      enter();await wait(400);const noImmediateHover=!open();leave();
-     enter();await wait(5600);const waited=!open();await wait(600);const opened=open();
+     enter();await wait(2600);const waited=!open();await wait(600);const opened=open();
+     const animated=getComputedStyle(menu).animationName==='spicify-track-menu-in';
      menu.hidePopover();leave();button.click();const immediateClick=open();menu.hidePopover();
-     return {noImmediateHover,waited,opened,immediateClick,hidden:document.querySelector('[data-view=local]').getClientRects().length===0};
+     return {noImmediateHover,waited,opened,animated,immediateClick,hidden:document.querySelector('[data-view=local]').getClientRects().length===0};
    });
-   assert.deepEqual(result,{noImmediateHover:true,waited:true,opened:true,immediateClick:true,hidden:true});
+   assert.deepEqual(result,{noImmediateHover:true,waited:true,opened:true,animated:true,immediateClick:true,hidden:true});
    assert.deepEqual(errors,[]);
-   console.log('Menu ouvert après six secondes au survol et immédiatement au clic.');
+   console.log('Menu animé après trois secondes au survol et immédiatement au clic.');
    return;
  }
  if(process.env.SPICIFY_TEST_FILE_DOWNLOAD==='1'){

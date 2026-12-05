@@ -139,6 +139,22 @@ footer .timeline {padding-inline:3px; gap:9px;}
 #recap .recap-rank-row + .recap-rank-row {border-top:1px solid var(--line);}
 #recap .recap-rank-row::marker {color:var(--accent);font-weight:700;}
 /* End listening recap and track menu */
+/* Interaction motion */
+@media(prefers-reduced-motion:no-preference){
+  :root:not([data-motion=false]) :is(.settings-category-tab,.playlist-link,.phone-filters button,.mobile-navigation button,.track-more,.favorite-button,.music-card,.phone-mini button,.transport button) {
+    transition:background-color 140ms ease,color 140ms ease,border-color 140ms ease,transform 120ms ease;
+  }
+  :root:not([data-motion=false]) :is(.track-more,.favorite-button,.phone-mini button,.transport button,.mobile-navigation button):active:not(:disabled) {transform:scale(.94);}
+  :root:not([data-motion=false]) .favorite-button[aria-pressed=true]:focus {animation:spicify-favorite-in 180ms ease-out;}
+  :root:not([data-motion=false]) :is(#settings-dialog,#connect-dialog,#queue-dialog,#playlist-destination,#playlist-picker)[open] {animation:spicify-surface-in 180ms ease-out both;}
+  :root:not([data-motion=false]) .phone-ui #player-stage[open] .stage-content {animation:spicify-surface-in 210ms ease-out both;}
+  @media(hover:hover){
+    :root:not([data-motion=false]) :is(.music-card,.track-more):hover:not(:disabled) {transform:translateY(-2px);}
+  }
+  @keyframes spicify-favorite-in {0%,100% {transform:scale(1);}50% {transform:scale(1.13);}}
+  @keyframes spicify-surface-in {from {opacity:0;transform:translateY(7px);}to {opacity:1;transform:translateY(0);}}
+}
+/* End interaction motion */
 .track-more {display:none;}
 body:not(.phone-ui) #tracks .track-actions > button:not(.track-more):not(.favorite-button) {display:none;}
 body:not(.phone-ui) #tracks .track-actions .track-more {display:inline-grid;place-items:center;min-width:32px;min-height:32px;font-size:1.15rem;}
