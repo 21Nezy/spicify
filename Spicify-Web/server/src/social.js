@@ -118,6 +118,12 @@ module.exports = ({router, wrap, authenticate, storage, middleware, error, publi
   });
   mount('profile',async req=>{
     const value=req.body||{};
+    if(Object.keys(value).length===1&&typeof value.privateSession==='boolean'){
+      return authenticate(req,doc=>{
+        doc.social={...doc.social,privateSession:value.privateSession};
+        return {profile:settings(doc)};
+      });
+    }
     if(typeof value.bio!=='string'||value.bio.length>240||typeof value.discoverable!=='boolean'||
       typeof value.color!=='string'||!/^#[0-9a-f]{6}$/i.test(value.color))
       throw error(400,'Profil social invalide.');

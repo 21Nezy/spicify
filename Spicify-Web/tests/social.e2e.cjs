@@ -148,7 +148,9 @@ test('Social profiles are private by default and relationships require consent'+
     await play('private-track');
     assert.equal(await activity(),undefined);
     await play('public-track');
-    await post('social/profile',{...card,shareActivity:true,privateSession:true},bob);
+    const privateToggle=await post('social/profile',{privateSession:true},bob);
+    assert.equal(privateToggle.data.profile.privateSession,true);
+    assert.equal(privateToggle.data.profile.shareActivity,true);
     assert.equal(await activity(),undefined);
     const recap={period:'month',start:'2026-01-01',seconds:1200,titles:5};
     const publish=summary=>post('social/recap-manage',{action:'publish',summary},bob);

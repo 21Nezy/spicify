@@ -27,6 +27,9 @@
       {title:'Spicify Connect',keys:'sync appareils devices transfert',group:'Spicify',run:runButton('open-connect')},
       {title:'Audio Lab',keys:'audio égaliseur lufs spectrum waveform',group:'Spicify',run:runButton('open-audio-lab')},
       {title:'Studio Spicify',keys:'studio personnalisation design',group:'Spicify',run:runButton('open-studio')},
+      ...[['control',local('Centre de contrôle','Control Center'),'volume eq theme'],['help',local('Aide Spicify','Spicify Help'),'aide diagnostic help'],
+        ['guide',local('Premiers pas','Getting started'),'tutoriel onboarding']].map(([id,title,keys])=>
+        ({title,keys,group:'Spicify',run:()=>window.spicifyUltimate?.open(id)})),
       {title:t('Paramètres'),keys:'settings réglages',group:'Spicify',run:runButton('settings')},
       {title:t('Récap d’écoute'),keys:'listening recap',group:'Spicify',run:runButton('open-recap')},
       ...viewCommands.map(([view,name])=>({title:t(name),keys:view,group:local('Aller à','Go to'),run:go(view)})),

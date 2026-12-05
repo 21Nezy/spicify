@@ -209,6 +209,13 @@
   }
   search.oninput=filter;
   filter();
+  window.spicifySettings={add(id,fr,en,description,actions){
+    const buttons=actions.map(([title,run])=>{
+      const button=element('button','',title);button.type='button';button.onclick=run;return button;
+    });
+    const category=section(fr,en,'M4 5h16v14H4z M8 9h8 M8 13h8',[element('p','settings-note',description),...buttons]);
+    category.dataset.settingsId=id;page.append(category);filter();
+  }};
 
   const canvas=$('audio-visualizer'), draw=canvas.getContext('2d');
   let frame=0, previous=0, frequencies, wave;

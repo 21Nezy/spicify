@@ -856,7 +856,17 @@
       displayRanking('Albums',data.albums),displayRanking(copy('Genres','Genres'),data.genres),
       displayRanking(copy('Nouveaux artistes dans ton historique','New artists in your history'),emerging),
       displayRanking(copy('Titres réécoutés après 30 jours ou plus','Tracks revisited after at least 30 days'),rediscovered));
-    content.append(toolbar(false,insightPeriod,range.start),element('p','intel-muted',labelRange(range)),
+    const exportData=button(copy('Exporter cette période','Export this period'),()=>{
+      const sections=Object.fromEntries(['titles','artists','albums','genres'].map(key=>[key,[...data[key].values()]]));
+      window.spicifyBackup.saveJson('spicify-ecoutes-'+first+'.json',{
+        format:'spicify-listening-report',version:1,from:first,through:localDay(moveDay(range.end,-1)),
+        listeningSeconds:data.total,currentFavoritesAdded:newFavorites,recordedDiscoveries:discoveries,
+        secondsByDay:Object.fromEntries(data.days),secondsByHour:data.hours,...sections
+      });
+    });
+    exportData.disabled=!data.titles.size;
+    const options=toolbar(false,insightPeriod,range.start);options.append(exportData);
+    content.append(options,element('p','intel-muted',labelRange(range)),
       summary,rankings,calendar(range,data),hourChart(data),trend(range,data));
   }
   function renderWrapped() {
