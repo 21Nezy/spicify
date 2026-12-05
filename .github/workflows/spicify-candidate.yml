@@ -65,7 +65,8 @@ jobs:
           with urlopen(base + "/about.html") as response:
               assert b"spicify-preview.png" in response.read()
           with urlopen(base + "/sw.js") as response:
-              assert b"ma-musique-ultimate-v750" in response.read()
+              worker = response.read()
+              assert b"ma-musique-mobile-v760" in worker and b"mobile.js?v=760.1" in worker
           PY
       - name: Report container logs
         if: failure()
