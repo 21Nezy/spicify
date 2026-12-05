@@ -117,11 +117,32 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
      $('queue-items').querySelector('[aria-label="Descendre"]').click();
      const queueReordered=queue[0]===next;
      $('queue-dialog').close();await nap();
+     const fixture=tracks().find(item=>item.title==='Test');
+     const id='playlist-mobile-fixture';
+     playlists.push({id,name:'Mix du soir',ids:[fixture.id],addedDates:{}},{id:'playlist-mobile-other',name:'Autre sélection',ids:[],addedDates:{}});
+     renderPlaylists();
+     const playlistsButton=[...document.querySelectorAll('.phone-filters button')].find(item=>item.textContent==='Playlists');
+     playlistsButton.click();await nap();
+     const playlistPicker=document.querySelector('.phone-playlist-search');
+     playlistPicker.value='soir';playlistPicker.dispatchEvent(new Event('input'));
+     const options=document.querySelectorAll('.phone-playlist-results button');
+     const playlistSearch=options.length===1&&options[0].textContent==='Mix du soir'&&Boolean(options[0].querySelector('img'));
+     options[0].click();await until(()=>view===id);
+     const download=$('playlist-tools').querySelector('.phone-playlist-download');
+     download.click();
+     await until(()=>personal.some(item=>item.id==='offline-'+fixture.id));
+     const playlistDownload=download.hidden;
      tab('profile');
-     return {match,restored,settingsOpened,currentVersion,newVersion,offline,queueReordered,grid:collection.dataset.phoneLayout==='grid'&&read('phone-library-layout',null)==='grid',
+     $('fullscreen').click();
+     await nap();
+     document.querySelector('.phone-stage-actions button:last-child').click();
+     const playerMenu=[...document.querySelectorAll('dialog[open].phone-sheet button')].some(item=>item.textContent==='Ajouter à une playlist');
+     document.querySelector('dialog[open].phone-sheet').close();await nap();
+     $('player-stage').close();await nap();
+     return {match,restored,settingsOpened,currentVersion,newVersion,offline,queueReordered,playlistSearch,playlistDownload,playerMenu,grid:collection.dataset.phoneLayout==='grid'&&read('phone-library-layout',null)==='grid',
        tabs:[...document.querySelectorAll('.mobile-navigation button')].map(item=>item.dataset.mobileView)};
    });
-   assert.deepEqual(layout,{match:true,restored:true,settingsOpened:true,currentVersion:true,newVersion:true,offline:true,queueReordered:true,grid:true,tabs:['home','search','library','profile']});
+   assert.deepEqual(layout,{match:true,restored:true,settingsOpened:true,currentVersion:true,newVersion:true,offline:true,queueReordered:true,playlistSearch:true,playlistDownload:true,playerMenu:true,grid:true,tabs:['home','search','library','profile']});
    await screenshot('profil-apres');
  }
  assert.deepEqual(errors,[]);

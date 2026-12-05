@@ -6,11 +6,13 @@ Spicify partage le catalogue et le moteur audio entre les interfaces. Le télép
 
 La file peut être réordonnée avec ses boutons ou sa poignée, et le lecteur réutilise la même file que Connect. Le menu tactile donne accès aux actions d’un titre. Les albums, artistes, playlists, paroles et réglages audio réutilisent les données et commandes existantes. L’enregistrement hors ligne d’un album télécharge ses fichiers l’un après l’autre. Le retour haptique est facultatif et utilise les capacités du navigateur.
 
+La 7.60.2 ajoute un sélecteur de playlists avec recherche et pochettes, l’enregistrement d’une playlist hors ligne et le menu du titre en cours sur tous les onglets. La recherche et les retours utilisent les identifiants des albums et artistes du catalogue, ce qui distingue les albums homonymes.
+
 ## Fichiers et retour arrière
 
 - `dist/mobile.js` et `dist/mobile.css` portent la navigation, la présentation et les actions tactiles.
 - `dist/immersive.js` laisse la version mobile piloter ses gestes. Le chargement des scripts et le cache du service worker sont versionnés dans `dist/index.html` et `dist/sw.js`.
-- `server/package.json` et `server/package-lock.json` identifient le serveur candidat en 7.60.0. La mise à jour ne requiert aucune migration de données.
+- `server/package.json` et `server/package-lock.json` identifient le serveur candidat en 7.60.2. La mise à jour ne requiert aucune migration de données.
 - La branche locale `spicify-mobile-before-760`, au commit `46ccf6c`, permet de reconstruire le candidat précédent. Il suffit de redéployer le code correspondant pour revenir à cette version en conservant la base PostgreSQL, R2 et les profils.
 
 ## Vérifications
