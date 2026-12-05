@@ -60,6 +60,7 @@ test('Social profiles are private by default and relationships require consent'+
     assert.equal((await post('audio-analysis',ref,connected.data.token)).data.analysis.key,'C minor');
     assert.equal((await post('audio-analysis',ref,bob)).data.analysis,null);
     assert.equal((await post('sync',{revision:-1},alice)).data.state.audioAnalysis,undefined);
+    assert.deepEqual(await socialAdmin.cloudStats(),{accounts:3,sessions:4});
     assert.equal((await post('social/me')).status,401);
     assert.equal((await find(alice,'bob-test')).status,404);
     assert.equal((await action(alice,'bob-test','request')).status,404);

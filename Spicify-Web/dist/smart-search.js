@@ -2,6 +2,7 @@
   const normalize=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
     .replace(/œ/g,'oe').replace(/æ/g,'ae').trim();
   const words=value=>normalize(value).match(/[\p{L}\p{N}]+/gu)||[];
+  const metadataWords=/[\p{L}\p{N}]+/gu;
   const fields={
     title:'title',titre:'title',artist:'artist',artiste:'artist',album:'album',genre:'genre',
     year:'year',annee:'year',bpm:'bpm',duration:'duration',duree:'duration',
@@ -84,13 +85,14 @@
   function near(a,b){
     if(a.length<4||b.length<3||Math.abs(a.length-b.length)>1)return false;
     if(a.length===b.length){
-      const mismatches=[];
+      let first=-1,second=-1;
       for(let i=0;i<a.length;i++){
-        if(a[i]!==b[i])mismatches.push(i);
-        if(mismatches.length>2)return false;
+        if(a[i]===b[i])continue;
+        if(first<0)first=i;
+        else if(second<0)second=i;
+        else return false;
       }
-      if(mismatches.length<2)return true;
-      const [first,second]=mismatches;
+      if(second<0)return true;
       return second===first+1&&a[first]===b[second]&&a[second]===b[first];
     }
     if(a.length>b.length)[a,b]=[b,a];
@@ -99,6 +101,15 @@
     return a.slice(i)===b.slice(i+1);
   }
   const metadata=new WeakMap();
+  const commonLabels=new Map();
+  function normalizedLabel(value){
+    if(typeof value!=='string')return normalize(value);
+    if(commonLabels.has(value))return commonLabels.get(value);
+    const text=normalize(value);
+    if(commonLabels.size>=4096)commonLabels.delete(commonLabels.keys().next().value);
+    commonLabels.set(value,text);
+    return text;
+  }
   function lyricMatch(tokens,excerpt){
     const phrase=words(excerpt);
     if(!phrase.length||phrase.length>20)return false;
@@ -115,11 +126,14 @@
   }
   function index(track){
     if(metadata.has(track))return metadata.get(track);
-    const record=Object.fromEntries(['title','artist','album','genre'].map(key=>[key,normalize(track[key])]));
-    record.artistNames=[...new Set([record.artist,...(Array.isArray(track.artists)?track.artists.map(item=>normalize(item?.name||item)):[])].filter(Boolean))];
-    record.artist=record.artistNames.join(' ');
-    record.words=[...new Set(words(Object.values(record).join(' ')))].slice(0,100);
-    record.full=[record.title,record.artist,record.album,record.genre].join(' ');
+    const title=normalize(track.title), artist=normalizedLabel(track.artist), album=normalizedLabel(track.album),genre=normalizedLabel(track.genre);
+    const artistNames=artist?[artist]:[];
+    if(Array.isArray(track.artists))for(const item of track.artists){
+      const name=normalizedLabel(item?.name||item);
+      if(name&&!artistNames.includes(name))artistNames.push(name);
+    }
+    const combinedArtist=artistNames.join(' '), full=[title,combinedArtist,album,genre].join(' ');
+    const record={title,artist:combinedArtist,album,genre,artistNames,full,words:null};
     metadata.set(track,record);return record;
   }
   const present=(...values)=>values.find(value=>value!==null&&value!==''&&Number.isFinite(Number(value))&&Number(value)>0);
@@ -192,6 +206,8 @@
         if(row.title.includes(term))return sum+8;
         if(row.artist.includes(term))return sum+6;
         if(row.full.includes(term))return sum+3;
+        if(term.length<4)return -1;
+        row.words||=[...new Set(row.full.match(metadataWords)||[])].slice(0,100);
         return row.words.some(word=>near(term,word))?sum+1:-1;
       },0);
       const count=order?plays(track.id):0;

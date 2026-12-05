@@ -17,7 +17,7 @@
     return result;
   }
   let activeSection='overview',groupKey='artist';
-  const tabs=[['overview','Vue d’ensemble'],['import','Importation'],['catalogue','Catalogue'],['artist','Artistes'],['album','Albums'],['genre','Genres'],['duplicates','Doublons'],['storage','Stockage'],['trash','Corbeille'],['settings','Paramètres'],['social','Modération']];
+  const tabs=[['overview','Vue d’ensemble'],['import','Importation'],['catalogue','Catalogue'],['artist','Artistes'],['album','Albums'],['genre','Genres'],['duplicates','Doublons'],['storage','Stockage'],['cloud','État du serveur'],['trash','Corbeille'],['settings','Paramètres'],['social','Modération']];
   const groupTypes=new Set(['artist','album','genre']);
   function activate(key){
     activeSection=key;
@@ -26,6 +26,7 @@
     for(const option of $('library-tabs').children)option.setAttribute('aria-pressed',String(option.dataset.section===key));
     if(section==='groups'){groupKey=key;drawGroups();}
     if(section==='social')void drawReports();
+    if(section==='cloud')void drawCloud();
     if(section==='catalogue'){
       page=0;
       visibility.value=key==='trash'?'archived':'active';
@@ -47,6 +48,91 @@
     element('h3','','Invitations et sessions Jam'),button('Afficher les invitations et sessions',()=>drawOperations()),
     operationStatus,operations);
   body.append(moderation);
+  const cloudPage=element('section','library-cloud','');
+  cloudPage.hidden=true;cloudPage.dataset.librarySection='cloud';
+  const cloudMetrics=element('dl','library-cloud-metrics','');
+  const cloudStatus=element('p','','');cloudStatus.setAttribute('role','status');
+  const checkStatus=element('p','','');checkStatus.setAttribute('role','status');
+  const findings=element('ul','','');
+  const orphanKind=element('select','','');
+  orphanKind.setAttribute('aria-label','Type d’objet à vérifier');
+  orphanKind.add(new Option('Fichiers audio','audio'));orphanKind.add(new Option('Pochettes','covers'));
+  const orphanStatus=element('p','',''),orphanList=element('ul','','');
+  orphanStatus.setAttribute('role','status');
+  let orphanCursor=null;
+  const orphanButton=button('Chercher les objets sans référence',()=>checkOrphans());
+  const orphanNext=button('Vérifier la page suivante',()=>checkOrphans(orphanCursor));
+  orphanNext.hidden=true;
+  orphanKind.onchange=()=>{orphanCursor=null;orphanNext.hidden=true;orphanList.replaceChildren();orphanStatus.textContent='';};
+  const orphanPanel=element('section','','');
+  orphanPanel.append(element('h3','','Objets R2 sans référence'),orphanKind,orphanButton,orphanNext,orphanStatus,orphanList);
+  const checkButton=button('Vérifier 20 fichiers du catalogue',()=>checkCloud(0));
+  const continueButton=button('Vérifier le lot suivant',()=>checkCloud(nextOffset));
+  const exportButton=button('Exporter les diagnostics',()=>{if(report)useBackup().saveJson('spicify-diagnostics.json',report);});
+  let report,nextOffset=null,diagnosticRequest=0;
+  continueButton.hidden=exportButton.disabled=true;
+  cloudPage.append(element('h3','','État du serveur'),button('Actualiser',()=>drawCloud()),exportButton,cloudStatus,cloudMetrics,
+    element('h3','','Intégrité des fichiers'),checkButton,continueButton,checkStatus,findings,orphanPanel);
+  body.append(cloudPage);
+  async function drawCloud(){
+    const request=++diagnosticRequest;
+    checkButton.hidden=!cloud;
+    orphanPanel.hidden=!cloud;
+    cloudStatus.textContent='Mesure en cours…';
+    try{
+      const state=await admin('/diagnostics');
+      if(request!==diagnosticRequest)return;
+      report=state;
+      cloudStatus.textContent='';
+      exportButton.disabled=false;
+      const value=entry=>entry==null?'Indisponible':String(entry);
+      const backend=name=>{
+        const status=state.backends?.[name];
+        return status?(status.lastOK?'Dernière opération réussie':'Dernière opération en erreur')+
+          ' · '+Number(status.ok||0)+' réussies, '+Number(status.failed||0)+' erreurs':'Aucune mesure';
+      };
+      const pairs=[
+        ['Version déployée',[state.release,state.version?.slice(0,12)].filter(Boolean).join(' · ')||null],['Temps depuis le démarrage',state.uptimeSeconds+' s'],
+        ['Mémoire résidente',bytes(state.memoryBytes)],['Temps CPU cumulé',state.cpuMilliseconds+' ms'],
+        ['Requêtes API observées',state.requests],['Latence API p95',state.latencyMs==null?null:state.latencyMs+' ms · '+state.samples+' mesures'],
+        ['Titres du catalogue',state.catalogueTracks],['Comptes',state.accounts],['Sessions non expirées',state.sessions],
+        ['Importations actives',state.activeImports],['PostgreSQL',backend('postgresql')],
+        ['R2 · lectures',backend('r2-get')],['R2 · écritures',backend('r2-put')],['R2 · vérifications',backend('r2-head')],
+        ['Erreurs récentes',state.errors?.length]
+      ];
+      cloudMetrics.replaceChildren(...pairs.flatMap(([label,entry])=>[element('dt','',label),element('dd','',value(entry))]));
+    }catch(error){if(request===diagnosticRequest)cloudStatus.textContent=error.message;}
+  }
+  async function checkCloud(offset){
+    if(!Number.isSafeInteger(offset))return;
+    checkButton.disabled=continueButton.disabled=true;
+    checkStatus.textContent='Vérification en cours…';
+    try{
+      const result=await admin('/integrity?offset='+offset);
+      const labels={missing:'fichier absent','size-mismatch':'taille différente','invalid-reference':'référence invalide',unavailable:'vérification indisponible'};
+      nextOffset=result.next;
+      continueButton.hidden=nextOffset===null;
+      checkStatus.textContent=result.checked+' titre(s) vérifié(s) sur ce lot · '+Math.min(result.total,result.offset+result.checked)+' / '+result.total;
+      findings.replaceChildren(...result.issues.map(issue=>element('li','',
+        (rows.find(row=>row.id===issue.id)?.title||issue.id)+' · '+issue.kind+' · '+labels[issue.reason])));
+      if(!result.issues.length)findings.append(element('li','','Aucun problème détecté dans ce lot.'));
+    }catch(error){checkStatus.textContent=error.message;}
+    finally{checkButton.disabled=continueButton.disabled=false;}
+  }
+  async function checkOrphans(cursor){
+    orphanButton.disabled=orphanNext.disabled=orphanKind.disabled=true;
+    orphanStatus.textContent='Vérification en cours…';
+    try{
+      const query=new URLSearchParams({kind:orphanKind.value});
+      if(cursor)query.set('continuation',cursor);
+      const result=await admin('/orphans?'+query);
+      orphanCursor=result.next;orphanNext.hidden=!orphanCursor;
+      orphanStatus.textContent=result.checked+' objet(s) vérifié(s) sur cette page.';
+      orphanList.replaceChildren(...result.suspects.map(item=>element('li','',item.key+' · '+bytes(item.size))));
+      if(!result.suspects.length)orphanList.append(element('li','','Aucun objet sans référence repéré sur cette page.'));
+    }catch(error){orphanStatus.textContent=error.message;}
+    finally{orphanButton.disabled=orphanNext.disabled=orphanKind.disabled=false;}
+  }
   let reportRequest=0;
   let operationRequest=0;
   async function drawOperations(){
@@ -488,17 +574,38 @@
     try{await useBackup().restore(file);status.textContent='Sauvegarde restaurée.';}
     catch(error){showError(error);}
   };
+  const selectedOnly=element('input','','');selectedOnly.type='checkbox';
+  const selectScope=element('label','','');
+  selectScope.append(selectedOnly,document.createTextNode(' Limiter aux titres sélectionnés dans le catalogue'));
+  $('metadata-restore').closest('label').after(selectScope);
+  async function metadataDigest(items){
+    const buffer=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(items)));
+    return Array.from(new Uint8Array(buffer),byte=>byte.toString(16).padStart(2,'0')).join('');
+  }
   $('metadata-backup').onclick=async()=>{
-    try{useBackup().saveJson('spicify-metadonnees.json',{format:'spicify-metadata',version:1,items:await admin('/metadata')});}
+    try{
+      const items=await admin('/metadata');
+      useBackup().saveJson('spicify-metadonnees.json',{format:'spicify-metadata',version:2,createdAt:new Date().toISOString(),
+        checksum:await metadataDigest(items),items});
+    }
     catch(error){showError(error);}
   };
   $('metadata-restore').onchange=async event=>{
     const file=event.target.files[0];event.target.value='';
-    if(!file||!confirm('Restaurer les métadonnées manquantes de cette sauvegarde ?'))return;
+    if(!file)return;
     try{
       const data=await useBackup().readJson(file);
-      if(data.format!=='spicify-metadata'||data.version!==1)throw Error('Sauvegarde de métadonnées invalide.');
-      const result=await admin('/metadata',{method:'POST',body:JSON.stringify(data.items)});
+      if(data.format!=='spicify-metadata'||![1,2].includes(data.version)||!Array.isArray(data.items))throw Error('Sauvegarde de métadonnées invalide.');
+      if(data.version===2&&await metadataDigest(data.items)!==data.checksum)throw Error('Le contenu de la sauvegarde ne correspond pas à sa somme de contrôle.');
+      const items=selectedOnly.checked?data.items.filter(item=>marked.has(item?.id)):data.items;
+      if(!items.length){status.textContent='Aucun titre à restaurer dans cette sélection.';return;}
+      const request={method:'POST',body:JSON.stringify(items)};
+      const preview=await admin('/metadata/preview',request);
+      const description=preview.willRestore+' titre(s) à restaurer · '+preview.existing+' déjà renseigné(s) · '+
+        preview.missing+' absent(s) · '+preview.invalid+' invalide(s).';
+      status.textContent=description;
+      if(!preview.willRestore||!confirm(description+' Appliquer cette fusion ?'))return;
+      const result=await admin('/metadata',request);
       await refresh(true);status.textContent=result.restored+' titre(s) restauré(s).';
     }catch(error){showError(error);}
   };

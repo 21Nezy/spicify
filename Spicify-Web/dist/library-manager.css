@@ -48,3 +48,6 @@
 .library-upload-item{display:grid;grid-template-columns:minmax(0,1.5fr) auto minmax(0,1fr);align-items:center;gap:10px;padding:7px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #library-edit textarea{width:100%;min-height:84px;resize:vertical;color:var(--ink);background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:8px}
 @media(max-width:600px){#library-tabs{gap:4px}.library-upload-item{grid-template-columns:minmax(0,1fr) auto}.library-upload-item span{grid-column:1/-1}}
+.library-cloud-metrics {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:.45rem 1rem;margin-block:1rem;}
+.library-cloud-metrics dd {margin:0;overflow-wrap:anywhere;}
+.library-cloud-metrics dt {color:var(--muted);}

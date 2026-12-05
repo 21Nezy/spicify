@@ -739,6 +739,23 @@ module.exports=function mountConnect(app,express,{db,publicMode,publicTracks,pub
   return statement.reader?{rows:statement.all(...args)}:{rowCount:statement.run(...args).changes};
  }
  const pausedExpression=pool?"u.data->'social'->>'paused' = 'true'":"json_extract(u.data,'$.social.paused') = 1";
+ if(enabled)socialAdmin.cloudStats=async()=>{
+  if(pool){
+   await ensure();
+   const result=await pool.query(`SELECT count(DISTINCT a.id) AS accounts,
+    count(s.device) FILTER (WHERE CASE WHEN jsonb_typeof(s.device->'expires')='number' THEN (s.device->'expires')::numeric>$1 ELSE false END) AS sessions
+    FROM spicify_connect_accounts a LEFT JOIN LATERAL
+    jsonb_each(CASE WHEN jsonb_typeof(a.data->'devices')='object' THEN a.data->'devices' ELSE '{}'::jsonb END)
+    AS s(id,device) ON true`,[Date.now()]);
+   const {accounts,sessions}=result.rows[0]||{};
+   return {accounts:accounts==null?null:Number(accounts),sessions:sessions==null?null:Number(sessions)};
+  }
+  const now=Date.now();
+  const row=db.prepare(`SELECT COUNT(DISTINCT a.id) AS accounts,
+   COALESCE(SUM(CASE WHEN json_extract(s.value,'$.expires')>? THEN 1 ELSE 0 END),0) AS sessions
+   FROM connect_accounts a LEFT JOIN json_each(a.data,'$.devices') s ON true`).get(now);
+  return row;
+ };
  if(enabled)require('./social')({router,wrap,authenticate,storage:{query:socialQuery,accounts,pausedExpression},middleware:socialLimit,error,
   publicTracks,admin:socialAdmin});
  app.use('/api/connect',router);

@@ -465,6 +465,24 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    return {ordered,discs,year,credits,related};
  });
  assert.deepEqual(groupPages,{ordered:true,discs:true,year:true,credits:true,related:true});
+ const administrator=await run(async()=>{
+   const loaded=()=>Boolean(document.querySelector('script[src^="./library-manager.js?"]'));
+   const deferred=!loaded();
+   $('manage-library').click();
+   let tab;
+   for(let i=0;i<60;i++){
+     tab=$('library-tabs').querySelector('[data-section=cloud]');
+     if(tab&&!$('library-manager-body').hidden)break;
+     await new Promise(resolve=>setTimeout(resolve,30));
+   }
+   tab?.click();
+   const chart=document.querySelector('.library-cloud-metrics');
+   for(let i=0;i<60&&!chart?.childElementCount;i++)await new Promise(resolve=>setTimeout(resolve,30));
+   const count=chart?.textContent.includes('Titres du catalogue');
+   $('library-manager').close();
+   return {deferred,loaded:loaded(),count};
+ });
+ assert.deepEqual(administrator,{deferred:true,loaded:true,count:true});
  assert.deepEqual(errors,[]);
  console.log({desktop:layout,mobile:result,profiles,visual,controls,cover,details,sizes,largeLibrary,pauseResume:50,pwaCache:cached});
 })().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});

@@ -7,7 +7,7 @@ const {pipeline}=require('node:stream/promises');
 const {rateLimit}=require('express-rate-limit');
 const mm=require('music-metadata');
 
-function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile}){
+function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile,operations}){
  const maxFile=64*1024*1024, coverLimit=1024*1024;
  const localFiles=path.join(MUSIC_DIR,'_spicify-managed');
  const localArt=path.join(DATA_DIR,'artwork','managed');
@@ -63,7 +63,14 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
  const loginLimiter=rateLimit({windowMs:15*60000,limit:12,keyGenerator:()=> 'library',standardHeaders:false,legacyHeaders:false,
   validate:{xForwardedForHeader:false},handler:(req,res)=>res.status(429).json({error:'Trop de tentatives. Réessaie dans 15 minutes.'})});
  async function records(client){
-  if(cloud){await ready();return (await (client||pool).query('SELECT data FROM spicify_managed_library')).rows.map(row=>row.data);}
+  if(cloud){
+   try{
+    await ready();
+    const data=(await (client||pool).query('SELECT data FROM spicify_managed_library')).rows.map(row=>row.data);
+    operations?.observation('postgresql',true);
+    return data;
+   }catch(error){operations?.observation('postgresql',false);throw error;}
+  }
   if(publicMode)return [];
   return db.prepare('SELECT data FROM managed_library').all().map(row=>JSON.parse(row.data));
  }
@@ -95,11 +102,12 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
     await client.query("SELECT pg_advisory_xact_lock(hashtext('spicify-managed-library'))");
     const result=await work(client);
     await client.query('COMMIT');
+    invalidateCatalogue();
     return result;
    }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
    finally{client.release();}
   })();
-  const next=pending.then(()=>work(null));
+  const next=pending.then(async()=>{const result=await work(null);invalidateCatalogue();return result;});
   pending=next.catch(()=>{});
   return next;
  }
@@ -157,7 +165,7 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
  }
  async function storeObject(kind,key,body,size,mime){
   if(cloud){
-   await r2.send(new commands.PutObjectCommand({Bucket:bucket,Key:'spicify/'+kind+'/'+key,Body:body,ContentLength:size,ContentType:mime}));
+   await cloudObject('r2-put',new commands.PutObjectCommand({Bucket:bucket,Key:'spicify/'+kind+'/'+key,Body:body,ContentLength:size,ContentType:mime}));
    return;
   }
   const folder=kind==='audio'?localFiles:localArt;
@@ -167,8 +175,18 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
  }
  async function removeObject(kind,key){
   if(!key)return;
-  if(cloud)await r2.send(new commands.DeleteObjectCommand({Bucket:bucket,Key:'spicify/'+kind+'/'+key}));
+  if(cloud)await cloudObject('r2-delete',new commands.DeleteObjectCommand({Bucket:bucket,Key:'spicify/'+kind+'/'+key}));
   else await fs.promises.unlink(path.join(kind==='audio'?localFiles:localArt,key));
+ }
+ async function cloudObject(operation,command,options){
+  try{
+   const result=await r2.send(command,options);
+   operations?.observation(operation,true);
+   return result;
+  }catch(error){
+   if(!options?.abortSignal?.aborted)operations?.observation(operation,false);
+   throw error;
+  }
  }
  function packed(row,base){
   const source=base ? publicTrack(base) : {id:row.id,title:row.title,artist:row.artist,album:row.album,
@@ -215,8 +233,8 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   }
   return rows.filter(track=>!hidden.has(track.id));
  }
- async function list(admin=false){
-  const overrides=new Map((await records()).map(row=>[row.id,row]));
+ async function buildCatalogue(admin=false,stored){
+  const overrides=new Map((stored||await records()).map(row=>[row.id,row]));
   const output=[];
   const root=await fs.promises.realpath(MUSIC_DIR);
   for(const base of db.prepare('SELECT * FROM tracks').all()){
@@ -240,6 +258,30 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   const visible=admin?output:await hideNumberedCopies(output);
   return visible.sort((a,b)=>a.artist.localeCompare(b.artist)||a.album.localeCompare(b.album)||a.title.localeCompare(b.title));
  }
+ let catalogueGeneration=0, catalogueCache=null, cataloguePending=null;
+ function invalidateCatalogue(){
+  catalogueGeneration++;
+  catalogueCache=null;
+  cataloguePending=null;
+ }
+ async function catalogueSnapshot(){
+  if(catalogueCache?.expires>Date.now())return catalogueCache;
+  const generation=catalogueGeneration;
+  if(!cataloguePending){
+   const promise=buildCatalogue().then(rows=>{
+    const body=JSON.stringify(rows);
+    const etag='W/"catalogue-'+crypto.createHash('sha256').update(body).digest('base64url')+'"';
+    const result={rows,body,etag,expires:Date.now()+4000};
+    if(generation===catalogueGeneration)catalogueCache=result;
+    return result;
+   }).finally(()=>{if(cataloguePending===promise)cataloguePending=null;});
+   cataloguePending=promise;
+  }
+  const snapshot=await cataloguePending;
+  if(generation!==catalogueGeneration)return catalogueSnapshot();
+  return snapshot;
+ }
+ async function list(admin=false){return admin?buildCatalogue(true):(await catalogueSnapshot()).rows;}
  async function duplicate(baseRows,size,digest){
   if(baseRows.some(row=>row.digest===digest))return true;
   const matches=db.prepare('SELECT file_path FROM tracks WHERE size=?').all(size);
@@ -351,7 +393,8 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   res.once('close',disconnect);
   try{
    const command=req.method==='HEAD'?commands.HeadObjectCommand:commands.GetObjectCommand;
-   const data=await r2.send(new command({Bucket:bucket,Key:'spicify/'+kind+'/'+key,Range:range}),{abortSignal:controller.signal});
+   const data=await cloudObject(req.method==='HEAD'?'r2-head':'r2-get',
+    new command({Bucket:bucket,Key:'spicify/'+kind+'/'+key,Range:range}),{abortSignal:controller.signal});
    res.type(mime);
    if(data.ContentLength!=null)res.set('Content-Length',String(data.ContentLength));
    if(data.ContentRange)res.set('Content-Range',data.ContentRange);
@@ -395,6 +438,7 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   });
  }
  function setup(app,express,socialAdmin={}){
+  let activeImports=0,integrityBusy=false;
   const router=express.Router();
   router.use((req,res,next)=>{
    res.set('Cache-Control','no-store');
@@ -437,6 +481,60 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    if(publicMode)sessions.delete(adminToken(req).split('.')[1]);
    res.clearCookie('__Host-spicify-admin',{secure:true,httpOnly:true,sameSite:'strict',path:'/'});res.json({ok:true});
   });
+  router.get('/diagnostics',safe(async(req,res)=>{
+   const [snapshot,accounts]=await Promise.all([catalogueSnapshot().catch(()=>null),socialAdmin.cloudStats?.().catch(()=>null)]);
+   res.json({...operations?.snapshot(),catalogueTracks:snapshot?.rows.length??null,activeImports,integrityBusy,
+    libraryStorage:cloud?'r2':'local',accounts:accounts?.accounts??null,sessions:accounts?.sessions??null});
+  }));
+  router.get('/integrity',safe(async(req,res)=>{
+   if(!cloud)throw fail(409,'L’inspection R2 est disponible pour le catalogue cloud.');
+   const offset=Number(req.query.offset??0);
+   if(!Number.isSafeInteger(offset)||offset<0)throw fail(400,'Position de vérification invalide.');
+   if(integrityBusy)throw fail(409,'Une vérification est déjà en cours.');
+   integrityBusy=true;
+   try{
+    const managed=(await records()).filter(row=>row.managed&&!row.deleting).sort((a,b)=>a.id.localeCompare(b.id));
+    const page=managed.slice(offset,offset+20),issues=[];
+    async function check(row,kind,key,size){
+     if(!/^[a-z0-9._-]{1,250}$/i.test(key||'')){
+      issues.push({id:row.id,kind,reason:'invalid-reference'});return;
+     }
+     try{
+      const {ContentLength}=await cloudObject('r2-head',new commands.HeadObjectCommand({Bucket:bucket,Key:'spicify/'+kind+'/'+key}),
+       {abortSignal:AbortSignal.timeout(3000)});
+      if(Number.isFinite(size)&&Number.isFinite(ContentLength)&&ContentLength!==size)issues.push({id:row.id,kind,reason:'size-mismatch'});
+     }catch(error){
+      const missing=['ENOENT','NotFound','NoSuchKey'].includes(error.code||error.name)||error.$metadata?.httpStatusCode===404;
+      issues.push({id:row.id,kind,reason:missing?'missing':'unavailable'});
+     }
+    }
+    for(let i=0;i<page.length;i+=3)await Promise.all(page.slice(i,i+3).map(async row=>{
+     await check(row,'audio',row.audio,row.size);
+     if(row.cover)await check(row,'covers',row.cover,row.coverSize);
+    }));
+    res.json({checked:page.length,total:managed.length,offset,next:offset+page.length<managed.length?offset+page.length:null,issues});
+   }finally{integrityBusy=false;}
+  }));
+  router.get('/orphans',safe(async(req,res)=>{
+   if(!cloud)throw fail(409,'L’inspection R2 est disponible pour le catalogue cloud.');
+   const kind=req.query.kind, continuation=req.query.continuation;
+   if(!['audio','covers'].includes(kind)||continuation!==undefined&&(typeof continuation!=='string'||continuation.length>2048))
+    throw fail(400,'Paramètres de vérification invalides.');
+   if(integrityBusy||activeImports)throw fail(409,'Attends la fin des importations ou de la vérification en cours.');
+   integrityBusy=true;
+   try{
+    const prefix='spicify/'+kind+'/';
+    const page=await cloudObject('r2-list',new commands.ListObjectsV2Command({Bucket:bucket,Prefix:prefix,
+     MaxKeys:100,ContinuationToken:continuation}),{abortSignal:AbortSignal.timeout(6000)});
+    const referenced=new Set((await records()).map(row=>row[kind==='audio'?'audio':'cover']).filter(Boolean).map(key=>prefix+key));
+    const observed=page.Contents||[],threshold=Date.now()-60*60*1000;
+    const suspects=observed.filter(item=>item.Key?.startsWith(prefix)&&Number.isFinite(item.LastModified?.getTime())&&
+      item.LastModified.getTime()<=threshold&&!referenced.has(item.Key)).map(item=>({
+     key:item.Key.slice(prefix.length),size:item.Size??null,modifiedAt:item.LastModified.toISOString()
+    }));
+    res.json({kind,checked:observed.length,next:page.NextContinuationToken||null,suspects});
+   }finally{integrityBusy=false;}
+  }));
   router.get('/tracks',safe(async(req,res)=>{
    const stored=await records();
    const managed=stored.filter(row=>row.managed);
@@ -447,7 +545,7 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    }
    const storage={audio:managed.length,covers:stored.filter(row=>row.cover).length,
     archivedBytes:usage(stored.filter(row=>row.archived)),formats};
-   res.json({tracks:await list(true),quota,used:usage(stored),cloud,storage});
+   res.json({tracks:await buildCatalogue(true,stored),quota,used:usage(stored),cloud,storage});
   }));
   router.get('/tracks/:id',safe(async(req,res)=>{
    const row=await one(req.params.id);
@@ -485,7 +583,11 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    });
    res.json({updated});
   }));
-  router.post('/upload',safe(async(req,res)=>res.status(201).json(await upload(req))));
+  router.post('/upload',safe(async(req,res)=>{
+   if(activeImports>=6)throw fail(429,'Les imports sont momentanément occupés.');
+   activeImports++;
+   try{res.status(201).json(await upload(req));}finally{activeImports--;}
+  }));
   router.patch('/tracks/:id',json,safe(async(req,res)=>{
    const id=req.params.id, input=req.body||{};
    await transaction(async client=>{
@@ -541,21 +643,35 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    const rows=await records();
    res.json(rows.map(({id,fields,published,archived,managed,title,artist,album,genre,year})=>({id,fields:fields||(managed?{title,artist,album,genre,year}:undefined),published,archived})));
   }));
+  async function restorePlan(input,client){
+   if(!Array.isArray(input)||input.length>4000)throw fail(400,'Sauvegarde de métadonnées invalide.');
+   const saved=new Map((await records(client)).map(row=>[row.id,row]));
+   const base=new Set(db.prepare('SELECT id FROM tracks').all().map(row=>row.id));
+   const seen=new Set(),additions=[];
+   const summary={willRestore:0,existing:0,missing:0,invalid:0};
+   for(const entry of input){
+    if(typeof entry?.id!=='string'||entry.id.length>120||!entry.fields||typeof entry.fields!=='object'||
+     Array.isArray(entry.fields)||seen.has(entry.id)){summary.invalid++;continue;}
+    seen.add(entry.id);
+    const current=saved.get(entry.id);
+    if(!current&&!base.has(entry.id)){summary.missing++;continue;}
+    if(current?.fields||current?.deleting){summary.existing++;continue;}
+    try{additions.push({...current,id:entry.id,fields:validateEdits(entry.fields)});summary.willRestore++;}
+    catch(error){if(!error.library)throw error;summary.invalid++;}
+   }
+   return {summary,additions};
+  }
+  router.post('/metadata/preview',json,safe(async(req,res)=>{
+   const {summary}=await restorePlan(req.body);
+   res.json(summary);
+  }));
   router.post('/metadata',json,safe(async(req,res)=>{
-   if(!Array.isArray(req.body)||req.body.length>4000)throw fail(400,'Sauvegarde de métadonnées invalide.');
-   let restored=0;
-   await transaction(async client=>{
-    for(const entry of req.body){
-     if(typeof entry?.id!=='string'||!entry.fields)continue;
-     const existing=await one(entry.id,client);
-     if(!existing&&!db.prepare('SELECT 1 FROM tracks WHERE id=?').get(entry.id))continue;
-     // Merge text only. Publishing or hiding remains a deliberate administration action.
-     const row=existing||{id:entry.id};
-     if(row.fields)continue;
-     row.fields=validateEdits(entry.fields);
-     await write(row,client);restored++;
-    }
+   const restored=await transaction(async client=>{
+    const {additions}=await restorePlan(req.body,client);
+    for(const row of additions)await write(row,client);
+    return additions.length;
    });
+   operations?.observation('metadata-restore',true);
    res.json({restored});
   }));
   app.use('/api/admin/library',router);
@@ -566,6 +682,6 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   if(record?.managed)return record.size??null;
   return db.prepare('SELECT size FROM tracks WHERE id=?').get(id)?.size??null;
  }
- return {setup,list,publishedAudioSize,publicAvailable:cloud,media:safe(media)};
+ return {setup,list,catalogueSnapshot,invalidateCatalogue,publishedAudioSize,publicAvailable:cloud,media:safe(media)};
 }
 module.exports=libraryManager;

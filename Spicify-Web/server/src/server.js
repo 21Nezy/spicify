@@ -25,6 +25,8 @@ async function desktopAvailable(){
  return desktopReleasePending;
 }
 const {rateLimit} = require('express-rate-limit');
+const {version}=require('../package.json');
+const operations=require('./operations')(version);
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -125,7 +127,10 @@ function mimeFor(file) {
 }
 let scanInProgress;
 function scanLibrary() {
- if (!scanInProgress) scanInProgress = indexLibrary().finally(() => { scanInProgress = null; });
+ if (!scanInProgress) scanInProgress = indexLibrary().finally(() => {
+  scanInProgress = null;
+  managedLibrary.invalidateCatalogue();
+ });
  return scanInProgress;
 }
 async function indexLibrary() {
@@ -198,7 +203,8 @@ app.disable('x-powered-by');
 const publicReadLimit=rateLimit({windowMs:60_000,limit:360,standardHeaders:'draft-7',legacyHeaders:false,
  keyGenerator:()=> 'public-metadata',validate:{xForwardedForHeader:false}});
 app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests:null, defaultSrc:["'self'"], scriptSrc:["'self'"], styleSrc:["'self'","'unsafe-inline'"], imgSrc:["'self'","data:","blob:"], mediaSrc:["'self'","blob:"], connectSrc:publicMode?["'self'"]:["'self'",'https://*.onrender.com'], objectSrc:["'none'"], baseUri:["'self'"], frameAncestors:["'none'"] } }, crossOriginResourcePolicy:{policy:'same-origin'} }));
-const managedLibrary=libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile});
+app.use('/api',operations.middleware);
+const managedLibrary=libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile,operations});
 const socialAdmin={};
 managedLibrary.setup(app,express,socialAdmin);
 const connectReady=mountConnect(app,express,{db,publicMode,publicTracks:publicMode?()=>managedLibrary.list():null,
@@ -262,9 +268,9 @@ app.get('/api/library/duplicates', async (req,res,next) => {
 
 app.get('/api/tracks',async(req,res,next)=>{
  try{
-  const rows=await managedLibrary.list();
+  const {body,etag}=await managedLibrary.catalogueSnapshot();
   if(publicMode)res.set('Cache-Control','private, no-cache');
-  res.json(rows);
+  res.set('ETag',etag).type('json').send(body);
  }catch(error){next(error);}
 });
 app.post('/api/library/scan',async(req,res,next)=>{try{await scanLibrary();res.json({ok:true,count:db.prepare('SELECT count(*) n FROM tracks').get().n});}catch(error){next(error);}});
@@ -273,6 +279,7 @@ app.patch('/api/tracks/:id', (req,res) => {
  if (![title,artist,album].every(value => typeof value === 'string' && value.length <= 200) || !title.trim()) return res.status(400).json({error:'Titre requis et 200 caractères maximum par champ.'});
  const result = db.prepare('UPDATE tracks SET title=?,artist=?,album=? WHERE id=?').run(title.trim(),artist.trim(),album.trim(),req.params.id);
  if (!result.changes) return res.sendStatus(404);
+ managedLibrary.invalidateCatalogue();
  res.json({ok:true});
 });
 const qualityFolder = '_spicify-quality';
@@ -533,7 +540,7 @@ app.post('/api/profile-backup',(req,res)=>{
  });
  tx();res.json({ok:true});
 });
-app.get('/api/health',(req,res)=>res.json({ok:true,publicCatalogue:publicMode,libraryCloud:managedLibrary.publicAvailable,connectReady,scanning:Boolean(scanInProgress)}));
+app.get('/api/health',(req,res)=>res.json({ok:true,version,publicCatalogue:publicMode,libraryCloud:managedLibrary.publicAvailable,connectReady,scanning:Boolean(scanInProgress)}));
 app.get('/api/desktop-release',async(req,res)=>{
  if(!publicMode)return res.sendStatus(404);
  res.set('Cache-Control','public, max-age=60').json({available:await desktopAvailable()});
@@ -551,7 +558,6 @@ app.use('/api', (req,res) => res.status(404).json({error:'Action inconnue.'}));
 app.use((error,req,res,next) => {
  if (res.headersSent) return next(error);
  const status = error.status >= 400 && error.status < 500 ? error.status : 500;
- if (status === 500) console.error(error);
  res.status(status).json({error:status === 500 ? 'Erreur du serveur local.' : 'Requête invalide.'});
 });
 
