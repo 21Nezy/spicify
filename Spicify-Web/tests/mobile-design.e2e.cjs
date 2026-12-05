@@ -144,7 +144,36 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    });
    assert.deepEqual(layout,{match:true,restored:true,settingsOpened:true,currentVersion:true,newVersion:true,offline:true,queueReordered:true,playlistSearch:true,playlistDownload:true,playerMenu:true,grid:true,tabs:['home','search','library','profile']});
    await screenshot('profil-apres');
+   const installGuide=await run(async()=>{
+     const installer=[...document.querySelectorAll('.phone-profile-links button')].find(item=>item.textContent==='Installer l’appli');
+     installer.click();
+     const guide=$('guide');
+     for(let turn=0;turn<200&&!navigator.serviceWorker.controller;turn++)await new Promise(resolve=>setTimeout(resolve,80));
+     const result={open:!guide.hidden,visible:guide.getBoundingClientRect().width>0,downloads:guide.textContent.includes('Téléchargements'),cached:Boolean(navigator.serviceWorker.controller)};
+     $('close-guide').click();return result;
+   });
+   assert.deepEqual(installGuide,{open:true,visible:true,downloads:true,cached:true});
+   await send('Network.enable');
+   const offline=await send('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+   assert.equal(offline.error,undefined);
+   for(const [width,height] of [[390,844],[1280,840]]){
+     await size(width,height);
+     await send('Page.navigate',{url});
+     let ready=false;
+     for(let turn=0;turn<90&&!ready;turn++){
+       await pause(80);
+       ready=(await ev("typeof personal!=='undefined'&&!navigator.onLine&&document.body?.classList.contains('authenticated')&&view==='local'&&personal.some(item=>item.title==='Test')")).result?.value;
+     }
+     assert.ok(ready,'Le lecteur hors ligne doit s’ouvrir à '+width+' px');
+     assert.ok(await run(async()=>{
+       const file=personal.find(item=>item.title==='Test');
+       if(!await playTrack(file))return false;
+       await new Promise(resolve=>setTimeout(resolve,350));
+       const played=audio.src.startsWith('blob:')&&!audio.paused&&audio.currentTime>.1;
+       pausePlayback();return played;
+     }),'Le téléchargement doit pouvoir être lu sans connexion à '+width+' px');
+   }
  }
  assert.deepEqual(errors,[]);
- console.log(baseline?'Captures du point de restauration terminées.':'Mobile : sept tailles, lecture, recherche, profil, réglages, file et position de la bibliothèque vérifiés.');
+ console.log(baseline?'Captures du point de restauration terminées.':'Parcours mobiles vérifiés. Démarrage et lecture d’un téléchargement sans réseau vérifiés en formats téléphone et PC.');
 })().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});

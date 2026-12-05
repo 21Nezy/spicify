@@ -75,6 +75,7 @@
       const source=$(id);
       return source&&!source.hidden?[button(t(label),()=>source.click())]:[];
     }));
+    profileLinks.append(button(t('Téléchargements'),()=>{navigate('library');$('search').value='';document.querySelector('[data-view=local]').click();}));
     const about=node('a','',t('À propos'));about.href='./about.html';profileLinks.append(about);
   }
   function navigate(target){
@@ -115,6 +116,7 @@
     clearTimeout(pendingScroll);
     if(!applying&&phone.matches)pendingScroll=setTimeout(()=>{if(key(route())===key(last||{}))write(true);},100);
   },{passive:true});
+  window.addEventListener('spicify:offline-library',()=>{if(phone.matches)page='library';});
   const searchTools=node('section','phone-search-tools');
   const library=node('div','phone-library');
   function closeThenNavigate(dialog,action){

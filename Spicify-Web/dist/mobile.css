@@ -85,6 +85,9 @@ body:not(.authenticated) .phone-mini,body:not(.authenticated) .mobile-navigation
 .phone-ui .top-search #smart-search-open {white-space:nowrap;}
 .phone-ui .workspace {padding:0;gap:0;}
 .phone-ui .workspace > :is(#library-panel,#now-panel,.panel-resizer) {display:none;}
+.phone-ui #guide:not([hidden]) {position:absolute;inset:0 var(--phone-gutter);width:auto;height:auto;max-height:none;z-index:5;overflow:auto;}
+.phone-ui #guide .install-art {height:min(24dvh,180px);object-fit:contain;}
+.phone-ui #guide button {min-height:44px;}
 .phone-ui .collection {padding:8px var(--phone-gutter) 22px;border:0;border-radius:0;background:var(--phone-surface);scroll-padding-top:12px;}
 .phone-ui[data-phone-page=home] .collection {background:linear-gradient(155deg,var(--raised),var(--phone-surface) 270px);}
 .phone-ui #collection-title,.phone-ui .phone-profile h1 {font-size:clamp(1.65rem,6.6vw,2.1rem);line-height:1.13;letter-spacing:-.037em;margin:4px 0 8px;}

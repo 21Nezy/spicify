@@ -28,6 +28,8 @@ function assignDeckSource(deck,track,localUrl,encoding=playbackEncoding(track)){
   deck.src=localUrl || streamUrl(track,encoding);
 }
 async function downloadTrack(track){
+  if(personal.some(item=>item.id==='offline-'+track.id))return;
+  navigator.storage?.persist?.().catch(()=>{});
   const encoding=playbackEncoding(track,true);
   const response=await fetch(streamUrl(track,encoding));
   if(!response.ok)throw Error();
@@ -1239,10 +1241,15 @@ $('confirm-install').onclick = async () => {
   try { await prompt.prompt(); } catch {}
 };
 if (!window.spicifyDesktop && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').catch(() => notice(t('Le mode hors ligne est indisponible.')));
+  const status=$('offline-install-status');
+  status.hidden=false;
+  status.textContent=t('Préparation de l’ouverture hors ligne…');
+  navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
+    status.textContent=t('Spicify peut s’ouvrir hors ligne sur cet appareil.');
+  }).catch(()=>{status.textContent=t('Le mode hors ligne est indisponible.');});
 }
 
-db.then(connection => new Promise((resolve, reject) => {
+const localLibraryReady=db.then(connection => new Promise((resolve, reject) => {
   const request = connection.transaction('tracks').objectStore('tracks').openCursor();
   const saved = [];
   request.onsuccess = () => {
@@ -1435,6 +1442,10 @@ async function checkPrivateSession() {
   delete startup.dataset.state;
   $('reconnect-entry').hidden=true;
   $('offline-entry').hidden=true;
+  if(!navigator.onLine&&(window.spicifyDesktop||read('offline-allowed',false))){
+    await localLibraryReady;
+    if(personal.length){openOfflineLibrary();return;}
+  }
   startup.textContent = uiLanguage==='en'?'Opening the library…':'Ouverture de la bibliothèque…';
   const slow = setTimeout(()=>{
     startup.textContent = uiLanguage==='en'?'Opening is taking a little longer…':'L’ouverture prend un peu plus de temps…';
@@ -1492,11 +1503,15 @@ $('new-profile').onclick=async()=>{
 };
 $('reconnect-entry').onclick=()=>checkPrivateSession();
 checkPrivateSession();
-$('offline-entry').onclick=()=>{
+function openOfflineLibrary(){
   if(!window.spicifyDesktop)catalogue=[];
-  view='local'; document.body.classList.add('authenticated'); render();
+  view='local'; $('search').value='';groupSelection=null;
+  document.body.classList.add('authenticated');
+  window.dispatchEvent(new Event('spicify:offline-library'));
+  renderPlaylists();render();
   window.dispatchEvent(new Event('spicify:desktop-catalogue'));
-};
+}
+$('offline-entry').onclick=openOfflineLibrary;
 
 const refreshLibraryButton=document.getElementById('refresh-library'); if(refreshLibraryButton) refreshLibraryButton.onclick=async()=>{refreshLibraryButton.disabled=true;try{await api('/api/library/scan',{method:'POST'});await loadPrivateLibrary();notice('Bibliothèque actualisée.');}catch(e){notice(e.message);}finally{refreshLibraryButton.disabled=false;}};
 
