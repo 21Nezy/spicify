@@ -1,0 +1,108 @@
+const fs=require('fs'),path=require('path'),{spawn}=require('child_process');
+const root=path.resolve(process.env.SPICIFY_MOBILE_TEST_ROOT||path.join(__dirname,'..')), scratch=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'spicify-studio-ui-'));
+const music=path.join(scratch,'music');fs.mkdirSync(music);
+const wav=Buffer.alloc(160044);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
+for(let i=44;i<wav.length;i+=2)wav.writeInt16LE(Math.round(10000*Math.sin((i-44)*Math.PI*440/8000)),i);fs.writeFileSync(path.join(music,'Test.wav'),wav);for(let n=0;n<16;n++)fs.writeFileSync(path.join(music,'Signal '+n+'.wav'),wav);fs.writeFileSync(path.join(music,'Test.lrc'),'[00:00.00]Première ligne de test\n[00:02.00]Deuxième ligne de test');
+const server=spawn(process.execPath,['src/server.js'],{cwd:path.join(root,'server'),env:{...process.env,PORT:'0',DATA_DIR:path.join(scratch,'data'),MUSIC_DIR:music,AUTO_SCAN:'false',SPICIFY_DESKTOP:'1',SPICIFY_OPEN_BROWSER:'0'},stdio:['pipe','pipe','pipe']});
+let edge;let ws;let log='';const pause=ms=>new Promise(r=>setTimeout(r,ms));
+server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
+(async()=>{for(let i=0;i<80&&!log.includes('Bibliothèque analysée');i++)await pause(100);const url=log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];if(!url)throw Error(log);
+ const edgeDir=path.join(scratch,'edge'),portFile=path.join(edgeDir,'DevToolsActivePort');
+ edge=spawn(process.env.SPICIFY_TEST_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--disable-gpu','--no-first-run','--remote-debugging-port=0','--user-data-dir='+edgeDir,'about:blank'],{stdio:'ignore',windowsHide:true});
+ let port;
+ for(let i=0;i<90&&!port;i++){
+   try{port=fs.readFileSync(portFile,'utf8').split('\n')[0].trim();}
+   catch(error){if(!['ENOENT','EBUSY'].includes(error.code))throw error;}
+   if(!port)await pause(100);
+ }
+ if(!port)throw Error('Edge ne publie pas la connexion de test.');
+ const pages=await fetch('http://127.0.0.1:'+port+'/json/list').then(r=>r.json());
+ const page=pages.find(item=>item.type==='page' && item.url==='about:blank');
+ if (!page) throw Error(JSON.stringify(pages.map(item=>[item.type,item.url])));
+ ws=new WebSocket(page.webSocketDebuggerUrl);
+ await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail;});
+ let id=0;const m=new Map();const errors=[];ws.onmessage=({data})=>{const p=JSON.parse(data);if(p.id){m.get(p.id)?.(p);m.delete(p.id);}if(p.method==='Runtime.exceptionThrown'){const d=p.params.exceptionDetails;errors.push(d.exception?.description||d.text);}};
+ const send=(method,params={})=>new Promise(resolve=>{m.set(++id,resolve);ws.send(JSON.stringify({id,method,params}));});
+ const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})).result;
+ await send('Runtime.enable');await send('Page.bringToFront');await send('Page.navigate',{url});
+ for(let i=0;i<70;i++){await pause(100);if((await ev("document.body?.classList.contains('authenticated')")).result?.value)break;}
+ const assert=require('node:assert/strict');
+ const run=async fn=>{
+   const result=await ev('('+fn+')()');
+   if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description);
+   return result.result.value;
+ };
+ async function size(width,height){
+   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
+   await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+   await pause(120);
+ }
+ async function screenshot(name){
+   const folder=process.env.SPICIFY_MOBILE_SCREENSHOTS;
+   if(!folder)return;
+   fs.mkdirSync(folder,{recursive:true});
+   const result=await send('Page.captureScreenshot',{format:'png'});
+   fs.writeFileSync(path.join(folder,name+'.png'),Buffer.from(result.result.data,'base64'));
+ }
+ await size(390,844);
+ await run(async()=>{
+   for(let i=0;i<60&&!tracks().length;i++)await new Promise(resolve=>setTimeout(resolve,75));
+   if(!tracks().length)throw Error('Missing fixture catalogue');
+ });
+ const baseline=Boolean(process.env.SPICIFY_MOBILE_TEST_ROOT);
+ const suffix=baseline?'avant':'apres';
+ await screenshot('accueil-'+suffix);
+ await run(async()=>{
+   if(!await playTrack(tracks().find(item=>item.title==='Test')))throw Error('Playback failed');
+   $('fullscreen').click();
+ });
+ await pause(350);
+ await screenshot('lecteur-'+suffix);
+ if(!baseline){
+   for(const [width,height] of [[320,568],[360,800],[390,844],[430,932],[480,900],[768,1024],[844,390]]){
+     await size(width,height);
+     const bounds=await run(()=>{
+       const stage=$('player-stage').getBoundingClientRect();
+       const buttons=[...document.querySelectorAll('.phone-stage-actions button,#stage-play,#stage-prev,#stage-next')].map(button=>button.getBoundingClientRect());
+       return {horizontal:stage.right<=innerWidth+.5&&document.documentElement.scrollWidth<=innerWidth,
+         actions:buttons.every(button=>!button.width||button.right<=innerWidth+1&&button.height>=44)};
+     });
+     assert.ok(bounds.horizontal&&bounds.actions,JSON.stringify({width,height,bounds}));
+   }
+   await size(390,844);
+   const layout=await run(async()=>{
+     const nap=()=>new Promise(resolve=>setTimeout(resolve,170));
+     $('player-stage').close();await nap();
+     const tab=id=>document.querySelector('[data-mobile-view='+id+']').click();
+     tab('library');
+     const collection=document.querySelector('.collection');
+     const select=document.querySelector('.phone-library-layout');
+     select.value='grid';select.dispatchEvent(new Event('change'));
+     collection.scrollTop=180;await nap();
+     const scroll=collection.scrollTop;
+     tab('search');$('search').value='Test';$('search').dispatchEvent(new Event('input'));
+     const match=[...$('tracks').querySelectorAll('.track-title')].some(item=>item.textContent==='Test');
+     tab('library');await nap();
+     const restored=collection.scrollTop===scroll&&scroll>0;
+     tab('profile');
+     const profile=document.querySelector('.phone-profile');
+     const settingsButton=[...profile.querySelectorAll('button')].find(item=>item.textContent==='Paramètres');
+     settingsButton.click();
+     const settingsOpened=$('settings-dialog').open;
+     $('settings-dialog').close();await nap();
+     tab('library');
+     queue=tracks().slice(0,2).map(item=>item.id);
+     const next=queue[1];$('queue-open').click();
+     $('queue-items').querySelector('[aria-label="Descendre"]').click();
+     const queueReordered=queue[0]===next;
+     $('queue-dialog').close();await nap();
+     tab('profile');
+     return {match,restored,settingsOpened,queueReordered,grid:collection.dataset.phoneLayout==='grid'&&read('phone-library-layout',null)==='grid',
+       tabs:[...document.querySelectorAll('.mobile-navigation button')].map(item=>item.dataset.mobileView)};
+   });
+   assert.deepEqual(layout,{match:true,restored:true,settingsOpened:true,queueReordered:true,grid:true,tabs:['home','search','library','profile']});
+   await screenshot('profil-apres');
+ }
+ assert.deepEqual(errors,[]);
+ console.log(baseline?'Captures du point de restauration terminées.':'Mobile : sept tailles, lecture, recherche, profil, réglages, file et position de la bibliothèque vérifiés.');
+})().catch(error=>{console.error(error,log);process.exitCode=1;}).finally(()=>{ws?.close();edge?.kill();server.stdin.end();setTimeout(()=>server.kill(),1000).unref();});

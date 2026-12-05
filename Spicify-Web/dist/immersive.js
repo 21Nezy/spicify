@@ -62,6 +62,7 @@
   for(const name of ['pointermove','pointerdown','keydown','focusin'])stage.addEventListener(name,wake,{passive:true});
   let touchStart=null;
   record.addEventListener('touchstart',event=>{
+    if(document.body.classList.contains('phone-ui'))return;
     const point=event.touches[0];
     touchStart=event.touches.length===1?{x:point.clientX,y:point.clientY}:null;
   },{passive:true});
