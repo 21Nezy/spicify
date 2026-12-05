@@ -49,6 +49,28 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    for(let i=0;i<60&&!tracks().length;i++)await new Promise(resolve=>setTimeout(resolve,75));
    if(!tracks().length)throw Error('Missing fixture catalogue');
  });
+ if(process.env.SPICIFY_TEST_MENU_DELAY==='1'){
+   await send('Emulation.setTouchEmulationEnabled',{enabled:false});
+   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:840,deviceScaleFactor:1,mobile:false});
+   await pause(150);
+   const result=await run(async()=>{
+     document.querySelector('[data-view=all]').click();
+     const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+     for(let turn=0;turn<20&&!document.querySelector('.track-more');turn++)await wait(50);
+     const button=document.querySelector('.track-more'),menu=$('track-action-menu');
+     const open=()=>menu.matches(':popover-open');
+     const enter=()=>button.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
+     const leave=()=>button.dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}));
+     enter();await wait(400);const noImmediateHover=!open();leave();
+     enter();await wait(5600);const waited=!open();await wait(600);const opened=open();
+     menu.hidePopover();leave();button.click();const immediateClick=open();menu.hidePopover();
+     return {noImmediateHover,waited,opened,immediateClick,hidden:document.querySelector('[data-view=local]').getClientRects().length===0};
+   });
+   assert.deepEqual(result,{noImmediateHover:true,waited:true,opened:true,immediateClick:true,hidden:true});
+   assert.deepEqual(errors,[]);
+   console.log('Menu ouvert après six secondes au survol et immédiatement au clic.');
+   return;
+ }
  if(process.env.SPICIFY_TEST_FILE_DOWNLOAD==='1'){
    const folder=path.join(scratch,'downloads');fs.mkdirSync(folder);
    const permission=await send('Page.setDownloadBehavior',{behavior:'allow',downloadPath:folder});

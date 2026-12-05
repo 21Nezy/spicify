@@ -322,6 +322,7 @@
   context.setAttribute('aria-label',t('Actions du morceau'));
   document.body.append(context);
   let anchor,hoverTimer;
+  const actionHoverDelay=6000;
   function showActions(row,x,y,focus){
     if(!row||!context.showPopover)return;
     const actions=[row.querySelector('.track-main'),...row.querySelectorAll('.track-actions button:not(.track-more):not(.phone-track-menu)')].filter(Boolean);
@@ -359,7 +360,10 @@
         const bounds=more.getBoundingClientRect();anchor=more;showActions(actions.closest('.track-row'),bounds.right+4,bounds.top,focus);
       };
       more.onclick=()=>{clearTimeout(hoverTimer);open(true);};
-      more.onpointerenter=event=>{if(event.pointerType==='mouse')hoverTimer=setTimeout(()=>open(false),350);};
+      more.onpointerenter=event=>{
+        clearTimeout(hoverTimer);
+        if(event.pointerType==='mouse')hoverTimer=setTimeout(()=>open(false),actionHoverDelay);
+      };
       more.onpointerleave=()=>clearTimeout(hoverTimer);
       actions.append(more);
     }
