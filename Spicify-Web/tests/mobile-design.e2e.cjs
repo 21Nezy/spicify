@@ -49,6 +49,30 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    for(let i=0;i<60&&!tracks().length;i++)await new Promise(resolve=>setTimeout(resolve,75));
    if(!tracks().length)throw Error('Missing fixture catalogue');
  });
+ if(process.env.SPICIFY_TEST_RECAP==='1'){
+   for(const [width,height] of [[390,844],[1280,840]]){
+     await size(width,height);
+     const result=await run(()=>{
+       const now=new Date();
+       const day=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(value=>String(value).padStart(2,'0')).join('-');
+       save('recap-days',{[day]:{a:{title:'Signal A',artist:'Test',plays:2,duration:180},b:{title:'Signal B',artist:'Test',plays:1,duration:60}}});
+       $('open-recap').click();
+       const panel=$('recap'),chart=panel.querySelector('.recap-chart');
+       const summary=[...panel.querySelectorAll('.recap-metric strong')].map(node=>node.textContent);
+       const total=$('recap-time').textContent;
+       const data=[...chart.querySelectorAll('.recap-bar')].some(bar=>bar.style.getPropertyValue('--recap-height')==='100%');
+       const fit=panel.scrollWidth<=panel.clientWidth+1;
+       const period=$('recap-period');period.value='year';period.dispatchEvent(new Event('change'));
+       const year=chart.children.length===now.getMonth()+1;
+       panel.close();
+       return {summary,total,data,fit,year};
+     });
+     assert.deepEqual(result,{summary:['3','2'],total:'4 min',data:true,fit:true,year:true});
+   }
+   assert.deepEqual(errors,[]);
+   console.log('Récap, totaux réels, graphique et changement de période vérifiés sur mobile et PC.');
+   return;
+ }
  if(process.env.SPICIFY_TEST_MENU_DELAY==='1'){
    await send('Emulation.setTouchEmulationEnabled',{enabled:false});
    await send('Emulation.setDeviceMetricsOverride',{width:1280,height:840,deviceScaleFactor:1,mobile:false});
