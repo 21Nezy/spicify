@@ -36,7 +36,7 @@ class Pool extends Client{
 const Command=kind=>class{constructor(input){this.kind=kind;this.input=input;}};
 const aws={
  PutObjectCommand:Command('put'),GetObjectCommand:Command('get'),HeadObjectCommand:Command('get'),DeleteObjectCommand:Command('delete'),ListObjectsV2Command:Command('list'),
- S3Client:class{async send(command){
+ S3Client:class{constructor(config){this.config=config;} async send(command){
   if(command.kind==='list'){
    const {Prefix,MaxKeys,ContinuationToken}=command.input, directory=path.join(root,Prefix);
    const names=fs.existsSync(directory)?fs.readdirSync(directory).sort():[];
@@ -60,4 +60,9 @@ const aws={
   return {ContentLength:bytes.length,Body:Readable.from(bytes)};
  }}
 };
-Module._load=function(name,...args){if(name==='pg')return {Pool};if(name==='@aws-sdk/client-s3')return aws;return old.call(this,name,...args);};
+Module._load=function(name,...args){if(name==='pg')return {Pool};if(name==='@aws-sdk/client-s3')return aws;
+ if(name==='@aws-sdk/s3-request-presigner')return {getSignedUrl:async(client,command,{expiresIn})=>{
+  require('node:assert/strict').equal(client.config.forcePathStyle,true);
+  return client.config.endpoint+'/'+command.input.Bucket+'/'+command.input.Key+
+   '?X-Amz-Signature=synthetic-fixture&X-Amz-Expires='+expiresIn;
+ }};return old.call(this,name,...args);};

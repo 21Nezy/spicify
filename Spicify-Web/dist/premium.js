@@ -180,7 +180,13 @@
   function coverCard(track,title,detail,action) {
     const button = element('button','discovery-card','');
     const artwork = new Image();
-    artwork.alt=''; artwork.loading='lazy'; artwork.src=track?.artwork || fallbackArt;
+    artwork.alt='';artwork.loading='lazy';
+    const original=track?.artwork||fallbackArt;
+    if(track?.directArtwork&&!track.local&&!window.spicifyDesktop&&!window.Capacitor?.isNativePlatform()&&original.startsWith('/api/tracks/')){
+      artwork.referrerPolicy='no-referrer';
+      artwork.addEventListener('error',()=>{artwork.src=original;},{once:true});
+      artwork.src=original.replace(/\/artwork(?:\?.*)?$/,'/artwork-link');
+    }else artwork.src=original;
     const caption = element('span','discovery-caption','');
     caption.append(element('strong','track-title',title),element('small','track-meta',detail));
     button.append(artwork,caption);

@@ -28,7 +28,7 @@ function wave(title,cover=true){
 async function start(n){
  const env={...process.env,PORT:'0',SPICIFY_PUBLIC:'1',SPICIFY_DESKTOP:'0',SPICIFY_PUBLIC_HOST:'127.0.0.1',
  SPICIFY_PUBLIC_DATA:path.join(scratch,'temp'+n),SPICIFY_PUBLIC_MUSIC:path.join(scratch,'seed'),AUTO_SCAN:'false',MOCK_CLOUD:scratch,
- SPICIFY_PUBLIC_ORIGIN:'https://demo.example',SPICIFY_ADMIN_PASSWORD:password,
+ SPICIFY_R2_DIRECT_MEDIA:'1',SPICIFY_PUBLIC_ORIGIN:'https://demo.example',SPICIFY_ADMIN_PASSWORD:password,
  SPICIFY_ADMIN_SECRET:'fixture-secret-with-more-than-thirty-two-characters',SPICIFY_R2_BUCKET:'fixture',SPICIFY_R2_ACCOUNT_ID:'a'.repeat(32),
  SPICIFY_R2_ACCESS_KEY_ID:'fixture',SPICIFY_R2_SECRET_ACCESS_KEY:'fixture',SPICIFY_DATABASE_URL:'postgres://fixture'};
  proc=spawn(process.execPath,['--require',hook,'src/server.js'],{cwd:path.join(root,'server'),env,stdio:['ignore','pipe','pipe']});
@@ -87,7 +87,38 @@ function request(port,url,method='GET',data,headers={}){
  const invalid=await request(port,a.url,'GET',null,{Range:'bytes=0-1,4-6'});
  assert.equal(invalid.status,416);assert.equal(invalid.headers['content-range'],'bytes */'+download.bytes.length);
 
+ const linkPath=a.url.replace('/stream','/audio-link');
+ const beforeLink=(await request(port,admin+'/diagnostics','GET',null,auth)).json.network;
+ const ticket=await request(port,linkPath);
+ assert.equal(ticket.status,200);
+ assert.equal(ticket.headers['cache-control'],'private, no-store');
+ for(const directive of ['img-src','media-src','connect-src']){
+  const csp=ticket.headers['content-security-policy'].split(';').find(part=>part.trim().startsWith(directive+' '));
+  assert.ok(csp?.includes('https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com'));
+ }
+ const direct=new URL(ticket.json.url);
+ assert.equal(direct.hostname,'a'.repeat(32)+'.r2.cloudflarestorage.com');
+ assert.equal(direct.searchParams.get('X-Amz-Expires'),'900');
+ assert.ok(ticket.json.expiresAt>Date.now()+890000);
+ assert.equal((await request(port,linkPath,'HEAD')).status,404);
+ const artTicket=await request(port,a.artwork.replace('/artwork','/artwork-link'));
+ assert.equal(artTicket.status,307);
+ assert.equal(artTicket.headers['cache-control'],'private, no-store');
+ assert.equal(new URL(artTicket.headers.location).hostname,direct.hostname);
+ const afterLink=(await request(port,admin+'/diagnostics','GET',null,auth)).json.network;
+ assert.deepEqual(afterLink.r2ViaRender,beforeLink.r2ViaRender);
+ assert.deepEqual(afterLink.r2Links,{audio:1,covers:1});
  const publicList=await request(port,'/api/tracks');
+ const compressed=await request(port,'/api/tracks','GET',null,{'Accept-Encoding':'gzip'});
+ assert.equal(compressed.headers['content-encoding'],'gzip');
+ assert.match(compressed.headers.vary,/Accept-Encoding/i);
+ assert.deepEqual(require('node:zlib').gunzipSync(compressed.bytes),publicList.bytes);
+ const unchanged=await request(port,'/api/tracks','GET',null,{'Accept-Encoding':'gzip','If-None-Match':publicList.headers.etag});
+ assert.equal(unchanged.status,304);
+ assert.equal(unchanged.bytes.length,0);
+ assert.ok(publicList.json.find(track=>track.id===a.id).directAudio);
+ console.log('Mesure locale : audio relayé '+download.bytes.length+' octets, lien '+ticket.bytes.length+
+  ' octets, catalogue '+publicList.bytes.length+' octets → '+compressed.bytes.length+' octets gzip, 304 sans corps.');
  assert.ok(publicList.json.some(track=>track.id===a.id&&track.album==='Album test'&&track.artist==='Artiste test'));
  assert.equal((await request(port,'/api/tracks','GET',null,{'If-None-Match':publicList.headers.etag})).status,304);
  assert.equal((await request(port,admin+'/diagnostics')).status,401);
@@ -154,8 +185,10 @@ function request(port,url,method='GET',data,headers={}){
  }
  const draft=await upload('Privé',{'x-spicify-auto-publish':'0'});
  assert.equal(draft.status,201);assert.equal(draft.json.published,false);
+ assert.equal((await request(port,draft.json.url.replace('/stream','/audio-link'),'GET',null,auth)).status,404);
  assert.equal((await request(port,draft.json.url)).status,404);
  assert.equal((await request(port,admin+'/tracks/'+a.id,'PATCH',{published:false},auth)).status,200);
+ assert.equal((await request(port,linkPath)).status,404);
  assert.equal((await request(port,a.url,'GET',null,{'If-None-Match':download.headers.etag})).status,404);
  const preview=await request(port,a.url,'GET',null,auth);
  assert.equal(preview.headers['cache-control'],'private, no-store');

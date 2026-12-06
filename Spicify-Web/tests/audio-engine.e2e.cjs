@@ -24,9 +24,23 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
  if (!page) throw Error(JSON.stringify(pages.map(item=>[item.type,item.url])));
  ws=new WebSocket(page.webSocketDebuggerUrl);
  await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail;});
+ let cloudRequests=0, rejectDirect=false;
+ const cloudHost='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com';
  let id=0,stage='connexion DevTools';const m=new Map();const errors=[];ws.onmessage=({data})=>{
   const p=JSON.parse(data);
   if(p.id){m.get(p.id)?.(p);m.delete(p.id);}
+  if(p.method==='Fetch.requestPaused'){
+    const {requestId,request}=p.params;
+    const match=/^bytes=(\d+)-(\d*)$/.exec(request.headers.Range||request.headers.range||'');
+    const start=match?Number(match[1]):0;
+    const end=match?.[2]?Math.min(Number(match[2]),wav.length-1):wav.length-1;
+    const body=rejectDirect?Buffer.alloc(0):wav.subarray(start,end+1);
+    const headers={'Access-Control-Allow-Origin':url,'Content-Type':'audio/wav','Accept-Ranges':'bytes','Content-Length':String(body.length)};
+    if(match&&!rejectDirect)headers['Content-Range']='bytes '+start+'-'+end+'/'+wav.length;
+    cloudRequests++;
+    send('Fetch.fulfillRequest',{requestId,responseCode:rejectDirect?403:match?206:200,
+      responseHeaders:Object.entries(headers).map(([name,value])=>({name,value})),body:body.toString('base64')});
+  }
   if(p.method==='Runtime.exceptionThrown'){const d=p.params.exceptionDetails;errors.push(d.exception?.description||d.text);}
   if(p.method==='Runtime.consoleAPICalled'&&p.params.args[0]?.value==='[test audio]'){
     stage=p.params.args[1].value;console.log('Audio · '+stage);
@@ -39,7 +53,11 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   ws.send(JSON.stringify({id:message,method,params}));
  });
  const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true})).result;
- await send('Runtime.enable');await send('Page.enable');await send('Emulation.setFocusEmulationEnabled',{enabled:true});await send('Page.bringToFront');await send('Page.navigate',{url});
+ await send('Runtime.enable');await send('Page.enable');await send('Emulation.setFocusEmulationEnabled',{enabled:true});await send('Page.bringToFront');if(process.env.SPICIFY_TEST_CLOUD_DIRECT==='1'){
+  await send('Page.setBypassCSP',{enabled:true});
+  await send('Fetch.enable',{patterns:[{urlPattern:cloudHost+'/*'}]});
+ }
+ await send('Page.navigate',{url});
  for(let i=0;i<70;i++){await pause(100);if((await ev("document.body?.classList.contains('authenticated')")).result?.value)break;}
  const assert=require('node:assert/strict');
  const run=async fn=>{const out=await ev("("+fn+")()");if(out.exceptionDetails)throw Error(out.exceptionDetails.exception?.description||out.exceptionDetails.text);return out.result.value;};
@@ -63,6 +81,42 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
   return;
  }
  await preparePage();
+ if(process.env.SPICIFY_TEST_CLOUD_DIRECT==='1'){
+  await run(async()=>{
+   const host='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com';
+   const nativeFetch=window.fetch;
+   window.fetch=(input,init)=>String(input).endsWith('/audio-link')?
+    Promise.resolve(Response.json({url:host+'/fixture/spicify/audio/'+String(input).split('/').at(-2)+'.wav?X-Amz-Signature=synthetic',expiresAt:Date.now()+900000})):nativeFetch(input,init);
+   const track={...tracks()[0],directAudio:true};
+   settings.eqEnabled=true;
+   await playTrack(track);
+   await waitForAudio(()=>deckDirect.has(audio)&&audio.currentTime>.2,'lecture R2');
+   if(!soundEngine?.context)throw Error('Contexte Web Audio absent en mode R2');
+   audio.currentTime=5;
+   await waitForAudio(()=>!audio.seeking&&audio.currentTime>=5,'seek R2');
+   const downloaded=await fetchDownload(track);
+   if(downloaded.file.size!==160044||mediaNetwork.downloads.r2!==160044)throw Error('Téléchargement R2 incomplet');
+   const next=tracks()[2];
+   next.directAudio=true;
+   queue.unshift(next.id);
+   settings.crossfade=2;
+   settings.autoplay=true;
+   audio.currentTime=7;
+   await waitForAudio(()=>transition?.started&&deckDirect.has(transition.incoming),'fondu R2');
+   await waitForAudio(()=>current===next.id&&deckDirect.has(audio)&&!transition,'fin du fondu R2');
+   pausePlayback();
+  });
+  assert.ok(cloudRequests>0);
+  rejectDirect=true;
+  await run(async()=>{
+   await playTrack({...tracks()[1],directAudio:true},2);
+   await waitForAudio(()=>!deckDirect.has(audio)&&!audio.paused&&audio.currentTime>=2,'secours après 403 R2');
+   if(!mediaNetwork.fallbacks)throw Error('Secours R2 non compté');
+  });
+  assert.deepEqual(errors,[]);
+  console.log('Edge : lecture directe, Web Audio, déplacement, téléchargement, fondu et secours sur 403 vérifiés avec un hôte R2 simulé.');
+  return;
+ }
  const flow=await run(async()=>{
   const wav=tracks().find(track=>track.title==='Piste-0');
   const next=tracks().find(track=>track.title==='Piste-1');

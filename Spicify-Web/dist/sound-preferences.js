@@ -217,6 +217,7 @@
         if(next.state!=='running')throw Error();
         // Keep the native audio path when any loaded URL is cross-origin.
         for(const deck of decks){
+          if(deckDirect.has(deck)&&deck.crossOrigin==='anonymous')continue;
           if(deck.src&&!['blob:',location.protocol].includes(new URL(deck.src).protocol))throw Error();
           if(deck.src&&!deck.src.startsWith('blob:')&&new URL(deck.src).origin!==location.origin)throw Error();
         }

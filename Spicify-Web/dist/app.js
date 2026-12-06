@@ -4,6 +4,33 @@ let spareAudio = $('audio-spare');
 let soundEngine;
 const deckTrack = new WeakMap();
 const deckVolume = new WeakMap();
+const deckDirect = new WeakMap();
+const directLinks = new Map();
+const mediaNetwork={audioLinks:0,directSelections:0,fallbacks:0,downloads:{r2:0,server:0}};
+function directAvailable(track){
+  return Boolean(track.directAudio&&!track.local&&!window.spicifyDesktop&&!window.Capacitor?.isNativePlatform()&&!spicifyIOS);
+}
+async function directLink(track,signal,refresh=false){
+  if(!directAvailable(track))return null;
+  const cached=directLinks.get(track.id);
+  if(!refresh&&cached?.expiresAt>Date.now()+30_000)return cached;
+  directLinks.delete(track.id);
+  try{
+    const response=await fetch(track.url.replace(/\/stream$/,'/audio-link'),{
+      cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(3500)])
+    });
+    if(!response.ok)return null;
+    const ticket=await response.json();
+    const url=new URL(ticket.url);
+    if(url.protocol!=='https:'||!/^([a-f0-9]{32})\.r2\.cloudflarestorage\.com$/i.test(url.hostname)||
+      url.port||url.username||url.password||!url.searchParams.has('X-Amz-Signature')||
+      !Number.isFinite(ticket.expiresAt)||ticket.expiresAt<=Date.now())return null;
+    mediaNetwork.audioLinks++;
+    directLinks.set(track.id,ticket);
+    if(directLinks.size>32)directLinks.delete(directLinks.keys().next().value);
+    return ticket;
+  }catch{return null;}
+}
 function playbackEncoding(track,download=false){
   if(track.local)return 'original';
   const network=navigator.connection;
@@ -19,20 +46,48 @@ function streamUrl(track,encoding){
   url.searchParams.set('quality',encoding);
   return url.href;
 }
-function assignDeckSource(deck,track,localUrl,encoding=playbackEncoding(track)){
+function assignDeckSource(deck,track,localUrl,encoding=playbackEncoding(track),ticket=null){
   deck.defaultPlaybackRate=1;
   if(deck.playbackRate!==1)deck.playbackRate=1;
   if("preservesPitch" in deck)deck.preservesPitch=true;
   else if("webkitPreservesPitch" in deck)deck.webkitPreservesPitch=true;
   setDeckTrack(deck,{...track,playbackEncoding:encoding});
-  deck.src=localUrl || streamUrl(track,encoding);
+  if(ticket){
+    deck.crossOrigin='anonymous';
+    deckDirect.set(deck,ticket);
+    mediaNetwork.directSelections++;
+  }else{
+    deck.removeAttribute('crossorigin');
+    deckDirect.delete(deck);
+  }
+  deck.src=localUrl || ticket?.url || streamUrl(track,encoding);
 }
 const pendingDownloads=new Map();
-async function fetchDownload(track){
+const audioDownloadRequests=new Map();
+function fetchDownload(track){
   const encoding=playbackEncoding(track,true);
+  const key=JSON.stringify([track.id,track.url,encoding]);
+  const existing=audioDownloadRequests.get(key);
+  if(existing)return existing;
+  const pending=receiveDownload(track,encoding).finally(()=>audioDownloadRequests.delete(key));
+  audioDownloadRequests.set(key,pending);
+  return pending;
+}
+async function receiveDownload(track,encoding){
   const signal=AbortSignal.timeout(120000);
   const receive=variant=>fetch(streamUrl(track,variant),{signal,cache:'no-store'});
-  let response=await receive(encoding);
+  const ticket=await directLink(track,signal);
+  let response;
+  let direct=false;
+  if(ticket){
+    try{
+      response=await fetch(ticket.url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+      direct=response.ok&&response.status===200;
+      if(!direct)await response.body?.cancel().catch(()=>{});
+    }catch{}
+    if(!direct)mediaNetwork.fallbacks++;
+  }
+  if(!direct)response=await receive(encoding);
   if(encoding!=='original'&&[400,404,406,415].includes(response.status)){
     await response.body?.cancel().catch(()=>{});
     response=await receive('original');
@@ -40,6 +95,7 @@ async function fetchDownload(track){
   if(!response.ok||response.status===206)throw Error('Audio response unavailable');
   const file=await response.blob();
   if(!file.size||!(file.type.startsWith('audio/')||file.type==='application/octet-stream'||!file.type))throw Error('Invalid audio response');
+  mediaNetwork.downloads[direct?'r2':'server']+=file.size;
   return {file,encoding:response.headers.get('X-Spicify-Quality')||'original'};
 }
 function audioDownloadName(track,file,encoding){
@@ -864,11 +920,12 @@ async function playTrack(track, resumeAt = 0, options = {}) {
   audioRecovery.select(options.recovery,options.paused);
   try {
     const source = track.local ? (await storage('readonly', store => store.get(track.id)))?.file : null;
+    const ticket=!options.forceProxy&&directAvailable(track)?await directLink(track,signal,options.refreshDirect):null;
     if (signal.aborted||request !== playbackRequest) return;
     if (track.local && !source) throw new Error('Fichier introuvable');
     objectUrl = source ? URL.createObjectURL(source) : null;
     notice('');
-    assignDeckSource(deck,track,objectUrl, options.original?'original':playbackEncoding(track));
+    assignDeckSource(deck,track,objectUrl, options.original||ticket?'original':playbackEncoding(track),ticket);
     if(spicifyIOS)updateMediaMetadata(track);
     requestAnimationFrame(()=>{
       if(signal.aborted||request!==playbackRequest)return;
@@ -879,7 +936,7 @@ async function playTrack(track, resumeAt = 0, options = {}) {
       pendingResume = null;
     }, {once:true,signal});
     deck.addEventListener('error',()=>{
-      if(request===playbackRequest&&!failedLoad&&deck.error)playbackFailure(track,deck,signal,options,deck.error);
+      if(request===playbackRequest&&!failedLoad&&deck.error)playbackFailure(track,deck,signal,{...options,resumeAt},deck.error);
     },{once:true,signal});
     if(options.paused){deck.pause();if(!resumeAt)pendingResume=null;window.spicifyPlayer?.feedback();updateControls();return true;}
     await playWithDeadline(deck,signal);
@@ -895,7 +952,7 @@ async function playTrack(track, resumeAt = 0, options = {}) {
     return true;
   } catch (error) {
     if (signal.aborted || request !== playbackRequest || error.name === 'AbortError') return;
-    if(!failedLoad)playbackFailure(track,deck,signal,options,error);
+    if(!failedLoad)playbackFailure(track,deck,signal,{...options,resumeAt},error);
     return false;
   }
 }
@@ -915,6 +972,14 @@ function playWithDeadline(deck,signal) {
 }
 function playbackFailure(track,deck,signal,options,error) {
   if(signal.aborted||!track)return;
+  const ticket=deckDirect.get(deck);
+  if(ticket&&error?.name!=='NotAllowedError'){
+    const refresh=!options.refreshDirect&&ticket.expiresAt<Date.now()+30_000;
+    if(!refresh)mediaNetwork.fallbacks++;
+    playTrack(track,deck.currentTime||options.resumeAt||0,{...options,recovery:true,original:true,
+      refreshDirect:refresh,forceProxy:!refresh,paused:options.paused||!audioRecovery.wantsPlayback()});
+    return;
+  }
   const media=deck.error;
   if(media?.code===3&&!options.original&&audioRecovery.recover('decode'))return;
   const variant=deckTrack.get(deck)?.playbackEncoding;
@@ -927,7 +992,7 @@ function playbackFailure(track,deck,signal,options,error) {
   pendingResume=null;
   deck.pause();
   window.spicifyPlayer?.failure(failure,signal,{
-    code:media?.code||error?.code,name:error?.name,source:deck.getAttribute('src'),
+    code:media?.code||error?.code,name:error?.name,source:track.local?'fichier local':track.url,
     readiness:deck.readyState,network:deck.networkState,variant,
   });
 }
@@ -1062,13 +1127,16 @@ function clearDeck(deck) {
   setDeckTrack(deck,null);
   deck.pause();
   deck.removeAttribute('src');
+  deck.removeAttribute('crossorigin');
+  deckDirect.delete(deck);
   deck.load();
 }
 let preparedNext, nextDecision;
 function discardPreload() {
   if (!preparedNext) return;
-  const {deck,url} = preparedNext;
+  const {deck,url,controller} = preparedNext;
   preparedNext=null;
+  controller.abort();
   clearDeck(deck);
   if(url) URL.revokeObjectURL(url);
 }
@@ -1111,21 +1179,22 @@ async function prepareNextTrack() {
   if(!settings.gapless&&!settings.crossfade){discardPreload();return;}
   const target=stableNextTarget();
   if(!target||target.track.id===current||(!settings.gapless&&!transitionDuration(target))||!mayPreload(target.track)){discardPreload();return;}
-  const encoding=playbackEncoding(target.track);
+  const encoding=directAvailable(target.track)?'original':playbackEncoding(target.track);
   if(preparedNext?.target.track.id===target.track.id&&preparedNext.encoding===encoding)return;
   discardPreload();
   const deck=spareAudio;
-  const prepared={target,deck,encoding,url:null};
+  const prepared={target,deck,encoding,url:null,controller:new AbortController()};
   preparedNext=prepared;
   const track=target.track;
   try {
     const file=track.local ? (await storage('readonly',store=>store.get(track.id)))?.file : null;
+    const ticket=directAvailable(track)?await directLink(track,prepared.controller.signal):null;
     if (preparedNext!==prepared) return;
     if(track.local&&!file){discardPreload();return;}
     prepared.url=file?URL.createObjectURL(file):null;
     setDeckVolume(deck,settings.volume);
-    deck.preload='auto';
-    assignDeckSource(deck,track,prepared.url,prepared.encoding);
+    deck.preload=ticket?'metadata':'auto';
+    assignDeckSource(deck,track,prepared.url,prepared.encoding,ticket);
     deck.load();
   } catch { if(preparedNext===prepared) discardPreload(); }
 }
@@ -1134,7 +1203,7 @@ async function playPreparedNext() {
   const prepared=preparedNext;
   if(transition){if(transition.started)finishFade(transition);return;}
   if(audioDirectMode()||!prepared||!expected||
-     prepared.target.track.id!==expected.track.id||prepared.deck.readyState<2){step(1,true);return;}
+     prepared.target.track.id!==expected.track.id||prepared.deck.readyState<(deckDirect.has(prepared.deck)?1:2)){step(1,true);return;}
   if(!settings.gapless&&!transitionDuration(expected)){step(1,true);return;}
   preparedNext=null;
   const list=playlists.find(list=>list.id===playbackPlaylistId)||activePlaylist();
@@ -1195,9 +1264,10 @@ async function tickFade() {
   const target=stableNextTarget();
   const fadeLength=transitionDuration(target);
   if(!target||target.track.id===current||!fadeLength)return;
-  const prepared=preparedNext?.target.track.id===target.track.id&&preparedNext.encoding===playbackEncoding(target.track)?preparedNext:null;
+  const encoding=directAvailable(target.track)?'original':playbackEncoding(target.track);
+  const prepared=preparedNext?.target.track.id===target.track.id&&preparedNext.encoding===encoding?preparedNext:null;
   if(!prepared&&(preparedNext||!mayPreload(target.track)))return;
-  if(prepared&&prepared.deck.readyState<2)return;
+  if(prepared&&prepared.deck.readyState<(deckDirect.has(prepared.deck)?1:2))return;
   preparedNext=null;
   fadeAttempted=playbackRequest;
   const list=playlists.find(list=>list.id===playbackPlaylistId)||activePlaylist();
@@ -1212,7 +1282,9 @@ async function tickFade() {
       if(transition!==fade)return;
       if(track.local&&!file)throw Error('Fichier introuvable');
       fade.url=file?URL.createObjectURL(file):null;
-      assignDeckSource(fade.incoming,track,fade.url);
+      const ticket=directAvailable(track)?await directLink(track,fade.controller.signal):null;
+      if(transition!==fade)return;
+      assignDeckSource(fade.incoming,track,fade.url,encoding,ticket);
     }
     setDeckVolume(fade.incoming,0);
     fade.incoming.loop = false;

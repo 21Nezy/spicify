@@ -6,6 +6,8 @@ const mm = require('music-metadata');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const {gzip} = require('node:zlib');
+const compress = require('node:util').promisify(gzip);
 const {parse:parseYaml} = require('yaml');
 const libraryManager=require('./library-manager');
 const mountConnect=require('./connect');
@@ -202,9 +204,12 @@ function sendPrivateFile(res, filename, directory, headers) {
 app.disable('x-powered-by');
 const publicReadLimit=rateLimit({windowMs:60_000,limit:360,standardHeaders:'draft-7',legacyHeaders:false,
  keyGenerator:()=> 'public-metadata',validate:{xForwardedForHeader:false}});
-app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests:null, defaultSrc:["'self'"], scriptSrc:["'self'"], styleSrc:["'self'","'unsafe-inline'"], imgSrc:["'self'","data:","blob:"], mediaSrc:["'self'","blob:"], connectSrc:publicMode?["'self'"]:["'self'",'https://*.onrender.com'], objectSrc:["'none'"], baseUri:["'self'"], frameAncestors:["'none'"] } }, crossOriginResourcePolicy:{policy:'same-origin'} }));
-app.use('/api',operations.middleware);
+const publicTicketLimit=rateLimit({windowMs:60_000,limit:2400,standardHeaders:'draft-7',legacyHeaders:false,
+ keyGenerator:()=> 'public-media-links',validate:{xForwardedForHeader:false}});
 const managedLibrary=libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publicTrack,describeAudio,sendPrivateFile,operations});
+const directMediaOrigins=managedLibrary.directMediaOrigin?[managedLibrary.directMediaOrigin]:[];
+app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests:null, defaultSrc:["'self'"], scriptSrc:["'self'"], styleSrc:["'self'","'unsafe-inline'"], imgSrc:["'self'","data:","blob:",...directMediaOrigins], mediaSrc:["'self'","blob:",...directMediaOrigins], connectSrc:publicMode?["'self'",...directMediaOrigins]:["'self'",'https://*.onrender.com'], objectSrc:["'none'"], baseUri:["'self'"], frameAncestors:["'none'"] } }, crossOriginResourcePolicy:{policy:'same-origin'} }));
+app.use('/api',operations.middleware);
 const socialAdmin={};
 managedLibrary.setup(app,express,socialAdmin);
 const connectReady=mountConnect(app,express,{db,publicMode,publicTracks:publicMode?()=>managedLibrary.list():null,
@@ -213,8 +218,9 @@ app.use('/api', (req,res,next) => {
  res.set('Cache-Control', 'no-store');
  if (publicMode) {
   const readable = ['/health','/tracks','/lyrics/search','/desktop-release'].includes(req.path) ||
-   /^\/tracks\/[^/]+\/(stream|lyrics|artwork|audio-info)$/.test(req.path);
+   /^\/tracks\/[^/]+\/(stream|lyrics|artwork|audio-info|audio-link|artwork-link)$/.test(req.path);
   if (!readable || !['GET','HEAD'].includes(req.method)) return res.sendStatus(403);
+  if(req.path.endsWith('/audio-link')||req.path.endsWith('/artwork-link'))return publicTicketLimit(req,res,next);
   return ['/tracks','/lyrics/search'].includes(req.path)?publicReadLimit(req,res,next):next();
  }
  const port = req.socket.localPort;
@@ -224,7 +230,7 @@ app.use('/api', (req,res,next) => {
  if (!['GET','HEAD'].includes(req.method) && req.get('x-spicify-local') !== '1') return res.sendStatus(403);
  next();
 });
-app.all('/api/tracks/:id/:kind(stream|audio-info|lyrics|artwork)',managedLibrary.media);
+app.all('/api/tracks/:id/:kind(stream|audio-info|lyrics|artwork|audio-link|artwork-link)',managedLibrary.media);
 const parseDefault=express.json({limit:'64kb'}), parseRestore=express.json({limit:'4mb'});
 app.use((req,res,next)=>(req.path==='/api/profile-backup'?parseRestore:parseDefault)(req,res,next));
 app.get('/api/profiles',(req,res)=>res.json(db.prepare("SELECT id,name FROM profiles ORDER BY id='principal' DESC,name COLLATE NOCASE").all()));
@@ -268,9 +274,16 @@ app.get('/api/library/duplicates', async (req,res,next) => {
 
 app.get('/api/tracks',async(req,res,next)=>{
  try{
-  const {body,etag}=await managedLibrary.catalogueSnapshot();
+  const snapshot=await managedLibrary.catalogueSnapshot();
   if(publicMode)res.set('Cache-Control','private, no-cache');
-  res.set('ETag',etag).type('json').send(body);
+  res.vary('Accept-Encoding').set('ETag',snapshot.etag).type('json');
+  if(req.fresh)return res.status(304).end();
+  if(Buffer.byteLength(snapshot.body)>=1024&&req.acceptsEncodings('gzip','identity')==='gzip'){
+   snapshot.gzip??=compress(snapshot.body).catch(error=>{delete snapshot.gzip;throw error;});
+   const body=await snapshot.gzip;
+   return res.set('Content-Encoding','gzip').send(body);
+  }
+  res.send(snapshot.body);
  }catch(error){next(error);}
 });
 app.post('/api/library/scan',async(req,res,next)=>{try{await scanLibrary();res.json({ok:true,count:db.prepare('SELECT count(*) n FROM tracks').get().n});}catch(error){next(error);}});

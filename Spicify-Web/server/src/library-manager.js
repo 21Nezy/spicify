@@ -20,15 +20,22 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
  const account=process.env.SPICIFY_R2_ACCOUNT_ID;
  const cloud=Boolean(publicMode && site && password.length>=16 && secret.length>=32 && bucket &&
   /^[a-f0-9]{32}$/i.test(account||'') && process.env.SPICIFY_R2_ACCESS_KEY_ID && process.env.SPICIFY_R2_SECRET_ACCESS_KEY && process.env.SPICIFY_DATABASE_URL);
- let pool,r2,commands;
+ let pool,r2,signingClient,commands,signObject;
+ const directMedia=cloud&&process.env.SPICIFY_R2_DIRECT_MEDIA==='1';
+ const linkLifetime=900;
  if(cloud){
   const {Pool}=require('pg');
   commands=require('@aws-sdk/client-s3');
   pool=new Pool({connectionString:process.env.SPICIFY_DATABASE_URL,max:3,connectionTimeoutMillis:5000});
   pool.on('error',()=>console.error('Connexion de stockage PostgreSQL interrompue.'));
-  r2=new commands.S3Client({region:'auto',endpoint:'https://'+account+'.r2.cloudflarestorage.com',
+  const config={region:'auto',endpoint:'https://'+account+'.r2.cloudflarestorage.com',
    credentials:{accessKeyId:process.env.SPICIFY_R2_ACCESS_KEY_ID,secretAccessKey:process.env.SPICIFY_R2_SECRET_ACCESS_KEY},
-   requestChecksumCalculation:'WHEN_REQUIRED',responseChecksumValidation:'WHEN_REQUIRED'});
+   requestChecksumCalculation:'WHEN_REQUIRED',responseChecksumValidation:'WHEN_REQUIRED'};
+  r2=new commands.S3Client(config);
+  if(directMedia){
+   signingClient=new commands.S3Client({...config,forcePathStyle:true});
+   signObject=require('@aws-sdk/s3-request-presigner').getSignedUrl;
+  }
  }
  if(!publicMode)db.exec('CREATE TABLE IF NOT EXISTS managed_library (id TEXT PRIMARY KEY, digest TEXT UNIQUE, data TEXT NOT NULL)');
  let initialized;
@@ -203,6 +210,9 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    guestArtists,isrc:row.isrc||null,
    artists:[...new Set([row.fields?.artist??row.artist??base?.artist,...guestArtists].filter(Boolean))],
    archivedAt:row.archivedAt||null,
+   ...(directMedia&&row.published!==false&&!row.archived&&!row.deleting?{
+    directAudio:Boolean(row.managed&&row.audio),directArtwork:Boolean(row.cover)
+   }:{}),
    bpm:row.bpm??base?.bpm,musicalKey:row.musicalKey??base?.musical_key,managed:Boolean(row.managed),published:row.published!==false,archived:Boolean(row.archived),deleting:Boolean(row.deleting) };
  }
  const duplicateHashes=new Map();
@@ -400,7 +410,11 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
    if(data.ContentRange)res.set('Content-Range',data.ContentRange);
    res.status(data.ContentRange?206:200);
    if(req.method==='HEAD')return res.end();
-   await pipeline(data.Body,res,{signal:controller.signal});
+   const meter=new Transform({transform(chunk,encoding,callback){
+    operations?.mediaBytes(kind,chunk.length);
+    callback(null,chunk);
+   }});
+   await pipeline(data.Body,meter,res,{signal:controller.signal});
   }catch(error){
    if(controller.signal.aborted||res.destroyed)return;
    if(error.name==='InvalidRange'||error.$metadata?.httpStatusCode===416){
@@ -413,6 +427,17 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
  async function media(req,res,next){
   if(!['GET','HEAD'].includes(req.method))return next();
   const row=await one(req.params.id);
+  if(['audio-link','artwork-link'].includes(req.params.kind)){
+   const audio=req.params.kind==='audio-link';
+   if(req.method!=='GET'||!directMedia||!row||row.published===false||row.archived||row.deleting)return res.sendStatus(404);
+   const key=audio?(row.managed&&row.audio):row.cover;
+   if(!key)return res.sendStatus(404);
+   res.set('Cache-Control','private, no-store');
+   const url=await signObject(signingClient,new commands.GetObjectCommand({Bucket:bucket,Key:'spicify/'+(audio?'audio':'covers')+'/'+key}),{expiresIn:linkLifetime});
+   operations?.mediaTicket(audio?'audio':'covers');
+   if(!audio)return res.redirect(307,url);
+   return res.json({url,expiresAt:Date.now()+linkLifetime*1000});
+  }
   if(!row)return next();
   if(row.archived||publicMode&&row.published===false&&!authorized(req))return res.sendStatus(404);
   if(req.params.kind==='artwork'){
@@ -682,6 +707,7 @@ function libraryManager({db,MUSIC_DIR,DATA_DIR,publicMode,AUDIO_EXT,mimeFor,publ
   if(record?.managed)return record.size??null;
   return db.prepare('SELECT size FROM tracks WHERE id=?').get(id)?.size??null;
  }
- return {setup,list,catalogueSnapshot,invalidateCatalogue,publishedAudioSize,publicAvailable:cloud,media:safe(media)};
+ return {setup,list,catalogueSnapshot,invalidateCatalogue,publishedAudioSize,publicAvailable:cloud,
+  directMediaOrigin:directMedia?'https://'+account+'.r2.cloudflarestorage.com':null,media:safe(media)};
 }
 module.exports=libraryManager;
