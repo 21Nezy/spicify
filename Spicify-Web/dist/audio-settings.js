@@ -3,6 +3,15 @@
   const label=(fr,en)=>language==='en'?en:fr;
   const page=$('settings-sections'), nav=$('settings-nav'), search=$('settings-search');
   const sections=[];
+  const groups=new Map();
+  const groupFor={
+    'Compte et profil':'account',Sécurité:'account',Confidentialité:'account',Appareils:'account',Social:'account',
+    'Qualité audio':'audio',Égaliseur:'audio',Volume:'audio',Normalisation:'audio','Fondu enchaîné':'audio',Lecture:'audio','Audio Lab':'audio',
+    Apparence:'interface',Interface:'interface',Paroles:'interface',Studio:'interface',Accessibilité:'interface','Raccourcis clavier':'interface',
+    Stockage:'storage',Téléchargements:'storage',Notifications:'advanced',Intelligence:'advanced',Diagnostics:'advanced','À propos':'about',
+  };
+  const groupLabels={account:['Compte','Account'],audio:['Audio et lecture','Audio and playback'],interface:['Interface','Interface'],
+    storage:['Stockage','Storage'],advanced:['Autres réglages','Other settings'],about:['À propos','About']};
   function control(id){const node=$(id);return node.closest('p') || node.closest('label') || node;}
   function change(id,value,event='change'){
     const node=$(id);
@@ -20,16 +29,17 @@
     const glyph=document.createElementNS('http://www.w3.org/2000/svg','svg');
     glyph.setAttribute('viewBox','0 0 24 24');glyph.setAttribute('aria-hidden','true');
     const path=document.createElementNS(glyph.namespaceURI,'path');path.setAttribute('d',icon);glyph.append(path);
-    button.append(glyph,element('span','',title));
-    button.onclick=()=>{active=panel;search.value='';filter();};
+    const group=groupFor[fr]||'advanced';
+    button.append(glyph,element('span','',label(...groupLabels[group])));
+    button.onclick=()=>{active=group;search.value='';filter();};
     if(reset){
       const resetButton=element('button','settings-reset',label('Réinitialiser la catégorie','Reset this category'));
       resetButton.type='button';resetButton.onclick=()=>{reset();notice(label('Réglages réinitialisés','Settings reset'));};
       panel.append(resetButton);
     }
     const items=[...panel.children].filter(item=>item!==heading);
-    sections.push({panel,heading,button,items});
-    nav.append(button);
+    sections.push({panel,heading,button,items,group});
+    if(!groups.has(group)){groups.set(group,button);nav.append(button);}
     return panel;
   }
   function preference(fr,en,input){
@@ -54,11 +64,11 @@
   const sources=[
     ['auto',label('Automatique','Automatic')],
     ['original',label('Originale','Original')],
-    ['aac96',label('Économique · AAC 96 kb/s','Economy · AAC 96 kbps'),true],
-    ['aac128',label('Normale · AAC 128 kb/s','Normal · AAC 128 kbps'),true],
-    ['aac256',label('Élevée · AAC 256 kb/s','High · AAC 256 kbps'),true],
-    ['mp3320',label('Très élevée · MP3 320 kb/s','Very high · MP3 320 kbps'),true],
-    ['flac',label('Lossless · source originale','Lossless · original source'),true]
+    ['aac96',label('Économique · AAC 96 kb/s','Economy · AAC 96 kbps')],
+    ['aac128',label('Normale · AAC 128 kb/s','Normal · AAC 128 kbps')],
+    ['aac256',label('Élevée · AAC 256 kb/s','High · AAC 256 kbps')],
+    ['mp3320',label('Très élevée · MP3 320 kb/s','Very high · MP3 320 kbps')],
+    ['flac',label('Sans perte · si disponible','Lossless · when available')]
   ];
   const qualityModes=[['wifi','Wi-Fi','Wi-Fi'],['mobile','Données mobiles','Mobile data'],['download','Téléchargements','Downloads']];
   if (!settings.sourceQuality || typeof settings.sourceQuality !== 'object') settings.sourceQuality={};
@@ -77,9 +87,8 @@
   function showSource(info={}){
     for(const {button} of qualityControls)for(const option of button.options){
       const base=sources.find(([id])=>id===option.value)?.[1];
-      option.disabled=!['auto','original'].includes(option.value)&&(!info.qualities?.includes(option.value)||
-        option.value.startsWith('aac')&&!audio.canPlayType('audio/mp4; codecs="mp4a.40.2"'));
-      option.textContent=base+(option.disabled?' · '+label('indisponible','unavailable'):'');
+      const missing=Array.isArray(info.qualities)&&!['auto','original'].includes(option.value)&&!info.qualities.includes(option.value);
+      option.textContent=base+(missing?' · '+label('original utilisé','uses original'):'');
     }
     const kbps=info.bitrate || (info.size&&info.duration ? info.size*8/info.duration : 0);
     const estimate=kbps ? new Intl.NumberFormat(language,{maximumFractionDigits:1}).format(kbps/8000000*3600) : '';
@@ -158,6 +167,81 @@
   const storageText=$('storage-info').nextElementSibling;
   const privacyText=storageText.nextElementSibling;
   const about=$('app-version');
+  const installedVersion=document.querySelector('meta[name=spicify-version]')?.content;
+  const updateStatus=element('p','settings-note','');
+  updateStatus.setAttribute('role','status');
+  const checkUpdate=element('button','',label('Rechercher des mises à jour','Check for updates'));
+  const applyUpdate=element('button','',label('Mettre à jour','Update'));
+  checkUpdate.type=applyUpdate.type='button';
+  applyUpdate.hidden=true;
+  const updatePanel=element('div','settings-update','');
+  updatePanel.append(updateStatus,checkUpdate,applyUpdate);
+  const desktop=window.spicifyDesktop;
+  let updateBusy=false, updatePhase='idle';
+  function showUpdate(phase='idle',latest='',progress){
+    updatePhase=phase;
+    const messages={
+      checking:label('Recherche en cours…','Checking for updates…'),
+      current:label('Spicify est à jour.','Spicify is up to date.'),
+      available:label('Version '+latest+' disponible.','Version '+latest+' is available.'),
+      download:label('Téléchargement de la mise à jour…','Downloading the update…')+(Number.isFinite(progress)?' '+progress+' %':''),
+      ready:label('La mise à jour est prête à être installée.','The update is ready to install.'),
+      install:label('Installation de la mise à jour…','Installing the update…'),
+      error:label('Vérification indisponible. Réessaie dans un instant.','Unable to check for updates. Try again shortly.'),
+    };
+    updateStatus.textContent=messages[phase]||'';
+    checkUpdate.disabled=['checking','download','install','ready'].includes(phase);
+    applyUpdate.hidden=!['available','ready'].includes(phase);
+    applyUpdate.textContent=phase==='ready'?label('Redémarrer et installer','Restart and install'):label('Mettre à jour','Update');
+  }
+  function versionParts(version){
+    return typeof version==='string'&&/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version)?version.split('.').map(Number):null;
+  }
+  async function checkForUpdate(){
+    if(updateBusy||checkUpdate.disabled)return;
+    updateBusy=true;showUpdate('checking');
+    try{
+      if(desktop){
+        await desktop.action('check');
+        syncDesktopUpdate(await desktop.state());
+      }else{
+        const url=new URL('./index.html',location.href);
+        url.searchParams.set('spicify-update','1');
+        const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if(!response.ok)throw Error('Update check failed');
+        const page=new DOMParser().parseFromString(await response.text(),'text/html');
+        const version=page.querySelector('meta[name=spicify-version]')?.content;
+        const loaded=versionParts(installedVersion), next=versionParts(version);
+        if(!loaded||!next)throw Error('Missing version');
+        const difference=next.findIndex((component,index)=>component!==loaded[index]);
+        showUpdate(difference>=0&&next[difference]>loaded[difference]?'available':'current',version);
+      }
+    }catch{showUpdate('error');}
+    finally{updateBusy=false;}
+  }
+  function syncDesktopUpdate(state){
+    if(state?.version)about.textContent='Spicify '+state.version+' · Windows';
+    const update=state?.update;
+    if(update)showUpdate(update.phase,update.latest,update.progress);
+    else showUpdate('error');
+  }
+  checkUpdate.onclick=checkForUpdate;
+  applyUpdate.onclick=async()=>{
+    if(updateBusy||!['available','ready'].includes(updatePhase))return;
+    const restart=!desktop||updatePhase==='ready';
+    if(restart&&!audio.paused&&!confirm(label('Mettre à jour maintenant et interrompre la lecture ?','Update now and interrupt playback?')))return;
+    if(restart)rememberPosition();
+    if(!desktop){showUpdate('install');location.reload();return;}
+    updateBusy=true;
+    const action=restart?'install':'download';
+    showUpdate(action);
+    try{await desktop.action(action);syncDesktopUpdate(await desktop.state());}
+    catch{showUpdate('error');}
+    finally{updateBusy=false;}
+  };
+  if(desktop)desktop.onEvent((name,value)=>{
+    if(name==='update')showUpdate(value.phase,value.latest,value.progress);
+  });
   const contact=$('profile-select').closest('section');
   const keyboard=element('dl','settings-keys','');
   for(const [key,caption] of [['Espace',t('Lecture')+' / '+t('Pause')],['←',t('Morceau précédent')],['→',t('Morceau suivant')],['Échap',t('Fermer')],['Ctrl K',t('Palette de commandes')]]){
@@ -186,14 +270,24 @@
     section('Confidentialité','Privacy','M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z',[storageText,$('clear-history')]),
     section('Sécurité','Security','M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z',[element('p','settings-note',label('Les profils Windows partagent la bibliothèque locale. Sur le site public, les listes et favoris de ce navigateur restent sur cet appareil.','Windows profiles share the local music library. On the public site, this browser’s playlists and favorites stay on this device.'))]),
     section('Raccourcis clavier','Keyboard shortcuts','M3 6h18v12H3z M6 10h12M7 14h10',[keyboard]),
-    section('À propos','About','M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M12 11v6m0-10h.01',[about,$('settings-install'),installedNote])
+    section('À propos','About','M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M12 11v6m0-10h.01',[about,updatePanel,$('settings-install'),installedNote])
   ];
   page.replaceChildren(...sectionsToShow);
-  let active=sectionsToShow[1];
+  sections.find(({items})=>items.includes(updatePanel)).button.addEventListener('click',()=>{
+    if(desktop){
+      if(updateBusy)return;
+      desktop.state().then(state=>{
+        if(updateBusy)return;
+        syncDesktopUpdate(state);
+        if(updatePhase==='idle')checkForUpdate();
+      }).catch(()=>showUpdate('error'));
+    }else checkForUpdate();
+  });
+  let active='interface';
   function filter(){
     const terms=normalize(search.value.trim()).split(/\s+/).filter(Boolean);
     let count=0;
-    for(const {panel,heading,button,items} of sections){
+    for(const {panel,heading,items,group} of sections){
       const title=normalize(heading.textContent);
       const visible=items.filter(item=>{
         if(item.classList.contains('local-server-controls')&&document.body.classList.contains('public-catalogue'))return false;
@@ -201,18 +295,32 @@
         return terms.every(term=>haystack.includes(term));
       });
       for(const item of items)item.classList.toggle('settings-filtered',terms.length>0&&!visible.includes(item));
-      panel.hidden=terms.length ? !visible.length : panel!==active;
+      panel.hidden=terms.length ? !visible.length : group!==active;
       if(!panel.hidden)count++;
-      button.setAttribute('aria-pressed',String(panel===active&&!terms.length));
     }
+    for(const [group,button] of groups)button.setAttribute('aria-pressed',String(group===active&&!terms.length));
     $('settings-empty').hidden=Boolean(count);
   }
   search.oninput=filter;
   filter();
+  window.spicifySettings={add(id,fr,en,description,actions){
+    const buttons=actions.map(([title,run])=>{
+      const button=element('button','',title);button.type='button';button.onclick=run;return button;
+    });
+    const category=section(fr,en,'M4 5h16v14H4z M8 9h8 M8 13h8',[element('p','settings-note',description),...buttons]);
+    category.dataset.settingsId=id;page.append(category);filter();
+  }, focus(selector){
+    const target=page.querySelector(selector);
+    const entry=sections.find(({panel})=>panel.contains(target));
+    if(!entry)return;
+    groups.get(entry.group).click();
+    target.scrollIntoView({block:'nearest'});
+  }};
 
   const canvas=$('audio-visualizer'), draw=canvas.getContext('2d');
   let frame=0, previous=0, frequencies, wave;
-  const onScreen=()=>stage.open && !stage.classList.contains('focus-mode') && settings.visualizer!=='off' && !document.hidden;
+  const onScreen=()=>stage.open && !stage.classList.contains('focus-mode') && stage.dataset.mode!=='ambient' &&
+    settings.visualizer!=='off' && !document.hidden;
   function syncVisualizer(){
     canvas.hidden=!onScreen();
     $('visualizer-note').hidden=canvas.hidden||Boolean(soundEngine.analyser);
@@ -260,6 +368,7 @@
   }
   $('fullscreen').addEventListener('click',()=>{soundEngine.prepare();syncVisualizer();});
   $('stage-focus').addEventListener('click',syncVisualizer);
+  window.addEventListener('spicify:stage-mode',syncVisualizer);
   stage.addEventListener('close',syncVisualizer);
   document.addEventListener('visibilitychange',syncVisualizer);
   let infoRequest=0;

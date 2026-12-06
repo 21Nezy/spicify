@@ -71,6 +71,7 @@ function createTrackWindow(list, scroller) {
   scroller.addEventListener('scroll',schedule,{passive:true});
   list.addEventListener('focusin',schedule);
   list.addEventListener('focusout',schedule);
+  window.addEventListener('spicify:layout-changed',schedule);
   const resize = new ResizeObserver(schedule);
   resize.observe(scroller);
   return {

@@ -35,7 +35,7 @@
   }
   document.querySelector('.top-search > span').replaceChildren(icon('search'));
   for (const [id,name] of [['prev','prev'],['next','next']]) $(id).replaceChildren(icon(name));
-  for (const [key,label] of Object.entries({home:'home',all:'songs',albums:'albums',artists:'artists',favorites:'favorite',local:'local',history:'history',online:'online'})) {
+  for (const [key,label] of Object.entries({home:'home',all:'songs',albums:'albums',artists:'artists',favorites:'favorite',local:'local',history:'history'})) {
     const button = document.querySelector('.side [data-view="' + key + '"]');
     const caption = button.textContent.slice(1).trim();
     button.querySelector('span').replaceWith(icon(label));
@@ -187,20 +187,8 @@
     button.onclick=action;
     return button;
   }
-  function groups(kind, library) {
-    const result = new Map();
-    for (const track of library) {
-      const name = kind === 'albums' ? track.album : track.artist;
-      if (!name) continue;
-      const key = normalize(kind === 'albums' ? name + ' · ' + track.artist : name);
-      if (!result.has(key)) result.set(key,{name,tracks:[]});
-      result.get(key).tracks.push(track);
-    }
-    return [...result.values()];
-  }
-  function selectGroup(kind,group) {
-    view=kind; groupSelection=group; search.value=''; render();
-  }
+  const groups=(kind,library)=>window.spicifyNavigation.groups(kind,library);
+  const selectGroup=(kind,group)=>window.spicifyNavigation.open(kind,group);
   function groupCard(kind,group) {
     const track=group.tracks.find(track=>track.artwork) || group.tracks[0];
     const hint=kind==='albums' ? track.artist : group.tracks.length + text(' titre(s)',' song(s)');
@@ -237,7 +225,15 @@
     if (homeSignature === fingerprint) return;
     homeSignature=fingerprint;
     const byId=new Map(library.map(track=>[track.id,track]));
-    const recent=history.map(id=>byId.get(id)).filter(Boolean).slice(0,6);
+    const seenCovers=new Set();
+    const recent=history.map(id=>byId.get(id)).filter(track=>{
+      if(!track)return false;
+      const key=track.artwork && track.album
+        ? normalize((track.albumArtist||track.artist)+' '+track.album) : track.artwork||track.id;
+      if(seenCovers.has(key))return false;
+      seenCovers.add(key);
+      return true;
+    }).slice(0,6);
     const weight=track=>Number(favorites.has(track.id))*2+(listeningCounts.get(track.id)||0)+(deviceCounts[track.id]||0);
     discovery.replaceChildren();
     const append = (title,cards) => {
@@ -250,7 +246,9 @@
     for (const [kind,label] of [['artists',text('Artistes préférés','Favorite artists')],['albums',text('Albums préférés','Favorite albums')]]) {
       const ranked=groups(kind,library).map(group=>({group,count:group.tracks.reduce((sum,track)=>sum+weight(track),0)}));
       ranked.sort((a,b)=>b.count-a.count);
-      append(label,ranked.filter(item=>item.count>0).slice(0,6).map(item=>groupCard(kind,item.group)));
+      const preferred=ranked.filter(item=>item.count>0);
+      const heading=preferred.length ? label : kind==='albums' ? 'Albums' : text('Artistes','Artists');
+      append(heading,(preferred.length ? preferred : ranked.filter(item=>item.group.tracks.some(track=>track.artwork))).slice(0,6).map(item=>groupCard(kind,item.group)));
     }
   }
 
@@ -312,6 +310,7 @@
       $('count').textContent=String(entries.length);
     }
     const group=groupView?groupSelection:null;
+    window.spicifyNavigation.groupDetails(view,group);
     const list=searching?null:activePlaylist();
     tint(header,group?.tracks.find(track=>track.artwork)?.artwork || (list ? playlistCover(list) : null));
     const page=(searching?'search':view)+String(group?.name||'');
@@ -329,23 +328,63 @@
 
   const context = element('div','track-context','');
   context.setAttribute('popover','manual');
+  context.id='track-action-menu';
+  context.setAttribute('aria-label',t('Actions du morceau'));
   document.body.append(context);
-  $('tracks').addEventListener('contextmenu',event=>{
-    const row=event.target.closest('.track-row');
-    if(!row||!context.showPopover) return;
-    event.preventDefault();
-    const actions=[row.querySelector('.track-main'),...row.querySelectorAll('.track-actions button[aria-label]')].filter(Boolean);
+  let anchor,hoverTimer;
+  const actionHoverDelay=3000;
+  function showActions(row,x,y,focus){
+    if(!row||!context.showPopover)return;
+    const actions=[row.querySelector('.track-main'),...row.querySelectorAll('.track-actions button:not(.track-more):not(.phone-track-menu)')].filter(Boolean);
     context.replaceChildren(...actions.map((action,index)=>{
-      const label=index===0?t('Lecture'):(action.title||action.getAttribute('aria-label'));
+      const label=index===0?t('Lecture'):(action.title||action.getAttribute('aria-label')||action.textContent);
       const item=element('button','',label);
+      item.type='button';item.disabled=action.disabled;
       item.onclick=()=>{context.hidePopover();action.click();};
       return item;
     }));
-    context.style.left=Math.max(8,Math.min(event.clientX,innerWidth-225))+'px';
-    context.style.top=Math.max(8,Math.min(event.clientY,innerHeight-190))+'px';
-    context.showPopover(); context.querySelector('button')?.focus();
+    const track=tracks().find(item=>!item.local&&item.id===row.dataset.trackId);
+    if(track){
+      const share=element('button','','Partager le morceau');
+      share.type='button';share.onclick=()=>{context.hidePopover();window.spicifyShare?.('track',track.id,track.title);};
+      context.append(share);
+    }
+    const seed=tracks().find(item=>item.id===row.dataset.trackId);
+    if(seed){
+      const radio=element('button','','Lancer la radio du morceau');
+      radio.type='button';radio.onclick=()=>{context.hidePopover();window.spicifyIntelligence?.radio(seed.title,[seed]);};
+      context.append(radio);
+    }
+    if(!context.matches(':popover-open'))context.showPopover();
+    context.style.left=Math.max(8,Math.min(x,innerWidth-context.offsetWidth-8))+'px';
+    context.style.top=Math.max(8,Math.min(y,innerHeight-context.offsetHeight-8))+'px';
+    if(focus)context.querySelector('button')?.focus();
+  }
+  const list=$('tracks');
+  function decorateActions(){
+    for(const actions of list.querySelectorAll('.track-actions:not(:has(.track-more))')){
+      const more=element('button','track-more','⋯');more.type='button';
+      more.setAttribute('aria-label',t('Actions du morceau'));more.setAttribute('aria-controls',context.id);
+      const open=focus=>{
+        if(!more.isConnected||document.body.classList.contains('phone-ui'))return;
+        const bounds=more.getBoundingClientRect();anchor=more;showActions(actions.closest('.track-row'),bounds.right+4,bounds.top,focus);
+      };
+      more.onclick=()=>{clearTimeout(hoverTimer);open(true);};
+      more.onpointerenter=event=>{
+        clearTimeout(hoverTimer);
+        if(event.pointerType==='mouse')hoverTimer=setTimeout(()=>open(false),actionHoverDelay);
+      };
+      more.onpointerleave=()=>clearTimeout(hoverTimer);
+      actions.append(more);
+    }
+  }
+  new MutationObserver(decorateActions).observe(list,{childList:true});decorateActions();
+  list.addEventListener('contextmenu',event=>{
+    const row=event.target.closest('.track-row');
+    if(!row||document.body.classList.contains('phone-ui'))return;
+    event.preventDefault();anchor=row.querySelector('.track-more');showActions(row,event.clientX,event.clientY,true);
   });
-  document.addEventListener('pointerdown',event=>{if(!context.contains(event.target)) context.hidePopover?.();});
-  context.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();context.hidePopover();}});
+  document.addEventListener('pointerdown',event=>{if(!context.contains(event.target)&&!event.target.closest('.track-more'))context.hidePopover?.();});
+  context.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();context.hidePopover();anchor?.focus();}});
   render();
 })();

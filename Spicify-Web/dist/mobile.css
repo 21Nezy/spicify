@@ -64,3 +64,126 @@ body:not(.authenticated) .phone-mini,body:not(.authenticated) .mobile-navigation
   .phone-ui #player-stage .stage-player #stage-cover {width:min(32vw,32dvh);}
   .phone-ui #player-stage .stage-content {gap:8px;}
 }
+
+.phone-profile,.phone-context-title,.phone-avatar,.phone-queue-current,.phone-queue-clear {display:none;}
+.phone-ui {
+  --phone-gutter:max(16px,env(safe-area-inset-left),env(safe-area-inset-right));
+  --phone-surface:var(--panel);
+  --phone-touch:48px;
+  background:var(--phone-surface);
+}
+.phone-ui .top {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:max(6px,env(safe-area-inset-top)) var(--phone-gutter) 6px;background:var(--phone-surface);}
+.phone-ui .top-start {min-width:0;gap:4px;}
+.phone-ui .top-start :is(.brand,#install,#nav-back,#nav-forward),.phone-ui .top-actions :is(#account-menu,#settings,#open-connect) {display:none;}
+.phone-ui .phone-context-title {display:block;font-size:.95rem;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.phone-ui[data-phone-page=home] .phone-context-title {display:none;}
+.phone-ui .phone-avatar {display:grid;place-items:center;border-radius:50%;background:var(--raised);}
+.phone-ui :is(.mobile-navigation,.phone-avatar) svg {width:23px;height:23px;}
+.phone-ui #phone-back {margin-inline-start:-8px;background:transparent;}
+.phone-ui .top-search {grid-area:2/1/3/3;width:100%;margin:0;border-radius:14px;}
+.phone-ui .top-search input {width:100%;min-width:0;}
+.phone-ui .top-search #smart-search-open {white-space:nowrap;}
+.phone-ui .workspace {padding:0;gap:0;}
+.phone-ui .workspace > :is(#library-panel,#now-panel,.panel-resizer) {display:none;}
+.phone-ui #guide:not([hidden]) {position:absolute;inset:0 var(--phone-gutter);width:auto;height:auto;max-height:none;z-index:5;overflow:auto;}
+.phone-ui #guide .install-art {height:min(24dvh,180px);object-fit:contain;}
+.phone-ui #guide button {min-height:44px;}
+.phone-ui .collection {padding:8px var(--phone-gutter) 22px;border:0;border-radius:0;background:var(--phone-surface);scroll-padding-top:12px;}
+.phone-ui[data-phone-page=home] .collection {background:linear-gradient(155deg,var(--raised),var(--phone-surface) 270px);}
+.phone-ui #collection-title,.phone-ui .phone-profile h1 {font-size:clamp(1.65rem,6.6vw,2.1rem);line-height:1.13;letter-spacing:-.037em;margin:4px 0 8px;}
+.phone-ui .collection h2 {font-size:1.2rem;line-height:1.25;letter-spacing:-.02em;}
+.phone-ui[data-phone-page=home] .collection.premium-home #count,.phone-ui[data-phone-page=search] .collection.premium-home #count {display:none;}
+.phone-ui .mobile-navigation {background:var(--phone-surface);gap:0;border-color:var(--line);}
+.phone-ui .mobile-navigation button {position:relative;min-height:56px;padding:4px 0 5px;font-weight:550;font-size:clamp(.65rem,2.9vw,.78rem);gap:4px;border-radius:10px;background:transparent;}
+.phone-ui .mobile-navigation button[aria-current=page] svg {filter:drop-shadow(0 1px 5px color-mix(in srgb,var(--accent) 37%,transparent));}
+.phone-ui .mobile-navigation button[aria-current=page]::before {content:'';position:absolute;inset:2px auto auto;width:18px;height:2px;border-radius:8px;background:var(--accent);}
+.phone-ui .phone-mini {margin:0 8px 6px;padding:4px 7px 5px;grid-template-columns:minmax(0,1fr) var(--phone-touch) var(--phone-touch);border-radius:16px;background:color-mix(in srgb,var(--album-color,var(--raised)) 62%,var(--phone-surface));}
+.phone-ui .phone-mini .phone-open {touch-action:none;}
+.phone-ui .phone-mini img {width:44px;height:44px;border-radius:9px;}
+.phone-ui .phone-mini button {min-height:var(--phone-touch);font-size:1rem;}
+.phone-ui .phone-mini strong {font-size:.92rem;}
+.phone-ui .phone-mini small {font-size:.8rem;color:var(--ink,var(--text));opacity:.8;}
+.phone-ui .phone-mini[hidden],.phone-ui.phone-keyboard :is(.phone-mini,.mobile-navigation) {display:none;}
+.phone-ui .mobile-navigation :focus-visible,.phone-ui .phone-profile :focus-visible {outline:2px solid var(--accent);outline-offset:1px;}
+.phone-ui .phone-profile {padding-block:12px;}
+.phone-ui[data-phone-page=profile] .phone-profile {display:grid;gap:12px;}
+.phone-ui[data-phone-page=profile] .collection:not(:has(#intelligence-page:not([hidden]))) > :not(.phone-profile) {display:none;}
+.phone-ui[data-phone-page=profile] .collection:has(#intelligence-page:not([hidden])) > :not(#intelligence-page) {display:none;}
+.phone-ui .phone-profile-mark {display:grid;place-items:center;width:68px;height:68px;border-radius:24px;background:var(--raised);color:var(--accent);font-size:2rem;font-weight:720;}
+.phone-ui .phone-profile-links {display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));}
+.phone-ui .phone-profile-links :is(button,a) {display:flex;align-items:center;text-align:start;padding:10px 12px;min-height:var(--phone-touch);border-radius:12px;background:var(--raised);color:inherit;text-decoration:none;}
+.phone-ui[data-phone-page=library] .phone-library,.phone-ui[data-phone-page=search] .phone-search-tools {gap:10px;margin-bottom:12px;}
+.phone-ui .phone-filters {display:flex;gap:6px;overflow-x:auto;max-width:100%;scrollbar-width:none;scroll-snap-type:x proximity;}
+.phone-ui .phone-filters button {flex:none;white-space:nowrap;scroll-snap-align:start;}
+.phone-ui :is(.phone-filters,.phone-search-tools) button,.phone-ui .phone-library-layout {min-height:var(--phone-touch);padding:8px 13px;border-radius:12px;}
+.phone-ui .phone-filters [aria-pressed=true] {border-color:var(--accent);color:var(--accent);}
+.phone-ui .phone-search-tools h2 {flex-basis:100%;margin:8px 0 0;}
+.phone-ui[data-phone-page=search] .collection:not(.premium-home) .phone-search-tools {max-height:180px;overflow:auto;}
+.phone-ui[data-phone-page=home] :is(#cards,.home-playlist-cards,.intel-recommendations) {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(136px,54%);grid-template-columns:none;gap:10px;overflow-x:auto;scrollbar-width:thin;scroll-snap-type:x proximity;padding:2px 2px 9px;}
+.phone-ui[data-phone-page=home] :is(#cards,.home-playlist-cards,.intel-recommendations) > * {scroll-snap-align:start;min-width:0;}
+.phone-ui[data-phone-page=home] #cards {grid-auto-columns:minmax(136px,49%);gap:14px;}
+.phone-ui #cards .mix-card {padding:0;text-align:start;}
+.phone-ui #cards .mix-art {width:100%;margin:0;}
+.phone-ui #cards .mix-card .track-title {white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
+.phone-ui .phone-mini:has(.phone-favorite) {grid-template-columns:minmax(0,1fr) repeat(3,44px);}
+.phone-ui .phone-mini .phone-favorite {font-size:1.35rem;}
+.phone-ui #resume-card .resume-button {width:100%;min-height:58px;}
+.phone-ui .collection .track-row {grid-template-columns:minmax(0,1fr) var(--phone-touch);column-gap:4px;}
+.phone-ui .collection .track-row > :is(.track-number,.track-source,.track-added,.track-date) {display:none;}
+.phone-ui .collection .track-row[data-reorder-id] {grid-template-columns:44px minmax(0,1fr) var(--phone-touch);}
+.phone-ui .collection .track-row[data-reorder-id] .track-number {display:flex;}
+.phone-ui .collection .playlist-grip {min-width:44px;min-height:44px;}
+.phone-ui .collection .track-main {min-height:var(--phone-touch);font-size:.94rem;}
+.phone-ui .collection .track-meta {font-size:.8rem;}
+.phone-ui[data-phone-page=library] [data-phone-layout=compact] .track-icon {display:none;}
+.phone-ui[data-phone-page=library] :is([data-phone-layout=grid],[data-phone-layout=covers]) #tracks {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.phone-ui[data-phone-page=library] :is([data-phone-layout=grid],[data-phone-layout=covers]) .track-row {display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:8px;border:1px solid var(--line);border-radius:12px;}
+.phone-ui[data-phone-page=library] :is([data-phone-layout=grid],[data-phone-layout=covers]) .track-main {display:grid;justify-items:start;gap:8px;min-width:0;}
+.phone-ui[data-phone-page=library] :is([data-phone-layout=grid],[data-phone-layout=covers]) .track-icon {width:100%;height:auto;aspect-ratio:1;}
+.phone-ui[data-phone-page=library] [data-phone-layout=covers] #tracks {grid-template-columns:minmax(0,1fr);}
+.phone-ui #group-details img {max-width:min(38vw,180px);height:auto;aspect-ratio:1;}
+.phone-ui #group-details:not([hidden]) {padding:16px;border-radius:16px;}
+.phone-ui #group-details .group-actions button {min-height:44px;}
+.phone-ui #player-stage[open] {padding:max(48px,env(safe-area-inset-top)) var(--phone-gutter) max(16px,env(safe-area-inset-bottom));background:linear-gradient(158deg,var(--album-color,#342452),#121019 68%);}
+.phone-ui #player-stage .stage-content {width:100%;max-width:520px;margin-inline:auto;}
+.phone-ui #player-stage .stage-player {width:100%;min-width:0;gap:10px;}
+.phone-ui #player-stage[open] .stage-content:has(#lyrics-stage) .stage-player #stage-cover {width:min(72vw,38dvh,310px);border-radius:20px;aspect-ratio:1;object-fit:cover;}
+.phone-ui #player-stage #stage-title {font-size:clamp(1.45rem,6vw,2rem);line-height:1.15;overflow-wrap:anywhere;}
+.phone-ui #player-stage .stage-toolbar {min-height:44px;touch-action:none;}
+.phone-ui #player-stage :is(.immersive-options,.immersive-quality,.immersive-technical,.immersive-queue) {display:none;}
+.phone-ui .phone-stage-actions button {min-height:44px;padding-inline:8px;border-radius:12px;}
+.phone-ui .phone-stage-actions {flex-wrap:wrap;justify-content:center;}
+.phone-ui .phone-sheet {max-height:min(78dvh,680px);overflow:auto;overscroll-behavior:contain;border-radius:22px 22px 0 0;background:var(--phone-surface);}
+.phone-ui .phone-sheet h3,.phone-ui .phone-sheet p {margin:0;overflow-wrap:anywhere;}
+.phone-ui .phone-sheet-track {display:flex;align-items:center;gap:12px;padding:8px 0 12px;}
+.phone-ui .phone-sheet-track img {width:52px;height:52px;border-radius:10px;object-fit:cover;}
+.phone-ui .phone-sheet button {border-radius:10px;}
+.phone-playlist-download {display:none;}
+.phone-ui .phone-playlist-download:not([hidden]) {display:inline-flex;align-items:center;min-height:44px;}
+.phone-ui .phone-playlist-search {width:100%;margin-block:8px;min-height:48px;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--raised);color:var(--ink);font-size:16px;}
+.phone-ui .phone-playlist-results button {display:flex;align-items:center;gap:12px;min-height:56px;padding:6px;}
+.phone-ui .phone-playlist-results img {width:44px;height:44px;border-radius:8px;object-fit:cover;}
+.phone-ui .phone-playlist-results strong {min-width:0;overflow-wrap:anywhere;}
+.phone-ui :is(#lyrics-dialog,#queue-dialog)[open] {max-width:100vw;max-height:100dvh;overscroll-behavior:contain;}
+.phone-ui #queue-dialog {width:min(100%,560px);border-radius:20px;padding:14px;}
+.phone-ui .phone-queue-clear,.phone-ui .phone-queue-current:not(:empty) {display:inline-flex;}
+.phone-ui .phone-queue-current {color:var(--muted);overflow-wrap:anywhere;}
+.phone-ui #queue-items {padding:0;}
+.phone-ui #queue-items [data-phone-queue-index] {display:grid;grid-template-columns:minmax(0,1fr) repeat(4,44px);align-items:center;margin-block:5px;gap:1px;}
+.phone-ui #queue-items button,.phone-ui #queue-dialog > button {min-height:44px;}
+.phone-ui #queue-items button:first-child {text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.phone-ui .phone-queue-handle {min-height:44px;display:grid;place-items:center;touch-action:none;user-select:none;}
+.phone-ui :is(#settings-dialog,#lyrics-dialog) :is(input[type=search],input[type=text],select) {max-width:100%;font-size:16px;}
+.phone-ui #lyrics-dialog[open] {width:min(100%,680px);border-radius:20px;padding:12px var(--phone-gutter) max(16px,env(safe-area-inset-bottom));}
+.phone-ui #lyrics-dialog button {min-height:44px;}
+@media (max-width:350px){.phone-ui .phone-mini {grid-template-columns:minmax(0,1fr) 44px 44px;}.phone-ui .top-start {gap:0;}}
+@media (max-height:520px) and (orientation:landscape){
+  .phone-ui #player-stage .stage-player {grid-template-columns:auto minmax(0,1fr);column-gap:16px;align-content:start;}
+  .phone-ui #player-stage .stage-player .immersive-record {grid-row:span 4;}
+  .phone-ui #player-stage[open] .stage-content:has(#lyrics-stage) .stage-player #stage-cover {width:min(34vw,58dvh);}
+  .phone-ui #player-stage .stage-player .stage-bottom {min-width:0;}
+}
+@media (prefers-reduced-motion:no-preference){
+  .phone-ui:not([data-motion=false]) .phone-sheet[open] {animation:phone-sheet-in 180ms ease-out both;}
+  @keyframes phone-sheet-in {from {transform:translateY(12px);opacity:0;}to {transform:translateY(0);opacity:1;}}
+}

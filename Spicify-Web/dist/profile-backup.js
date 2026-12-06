@@ -18,7 +18,8 @@
   async function download(){
     window.dispatchEvent(new Event('spicify:flush-insights'));
     const profile={format:'spicify-profile',version:1,
-      preferences:Object.fromEntries(keys.map(key=>[key,read(key,null)])),
+      preferences:Object.fromEntries([...keys,...window.spicifyStudioPreferences.keys].flatMap(key=>
+        localStorage.getItem(storagePrefix+key)===null&&!keys.includes(key)?[]:[[key,read(key,null)]])),
       playlists:playlists.filter(list=>list.id.startsWith('playlist-')),
       favorites:[...favorites],history,
       server:window.privateApiReady?await api('/api/profile-backup'):null};
@@ -75,7 +76,8 @@
       const text=(key,max)=>typeof rule[key]==='string'?rule[key].slice(0,max):'';
       const n=(key,max)=>Number.isFinite(rule[key])?Math.max(0,Math.min(max,rule[key])):0;
       map.set(rule.id,{id:rule.id,name:text('name',60),artist:text('artist',80),genre:text('genre',80),min:n('min',300),max:n('max',300),
-        limit:n('limit',99)||25,listen:text('listen',10),sort:text('sort',10)});
+        limit:n('limit',99)||25,listen:text('listen',10),sort:text('sort',10),
+        conditions:window.spicifySmartRules.parse(rule.conditions)||undefined});
     }
     return [...map.values()].slice(0,100);
   }
@@ -83,7 +85,9 @@
     const result=Object.create(null);
     for(const [id,data] of [...Object.entries(incoming||{}),...Object.entries(current||{})].slice(0,1200)){
       if(!/^[\w-]{1,120}$/.test(id)||!data||!Number.isFinite(data.seconds)||data.seconds<0||data.seconds>90)continue;
-      result[id]=Object.fromEntries(['size','rms','peak','crest','seconds','bpm'].map(key=>[key,Number.isFinite(data[key])?data[key]:null]));
+      result[id]=Object.fromEntries(['size','rms','peak','crest','seconds','bpm','dynamicRange','centroid','lufs'].map(key=>[key,Number.isFinite(data[key])?data[key]:null]));
+      if(typeof data.key==='string'&&/^[A-G]#? (?:major|minor)$/.test(data.key))result[id].key=data.key;
+      if(data.method===2)result[id].method=2;
     }
     return Object.fromEntries(Object.entries(result).slice(-600));
   }
@@ -160,6 +164,11 @@
       if(input[key]&&typeof input[key]==='object'&&!Array.isArray(input[key]))values[key]={...read(key,{}),...input[key]};
     for(const key of ['notifications','panel-library-collapsed','panel-now-collapsed'])if(typeof input[key]==='boolean')values[key]=input[key];
     for(const key of ['panel-library-width','panel-now-width'])if(Number.isFinite(input[key]))values[key]=Math.max(0,Math.min(1000,input[key]));
+    for(const key of window.spicifyStudioPreferences.keys){
+      if(!Object.hasOwn(input,key)||localStorage.getItem(storagePrefix+key)!==null)continue;
+      const valid=window.spicifyStudioPreferences.validate(key,input[key]);
+      if(valid!==undefined)values[key]=valid;
+    }
     const position=input.position;
     if(typeof position?.id==='string'&&Number.isFinite(position.seconds))values.position={id:position.id,seconds:Math.max(0,position.seconds)};
     const changes=Object.entries(values).map(([key,value])=>[storagePrefix+key,JSON.stringify(value)]);

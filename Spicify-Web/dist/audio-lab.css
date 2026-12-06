@@ -17,6 +17,12 @@
 #audio-lab button:disabled {opacity:.45;}
 .lab-switch {display:flex;gap:5px;align-items:center;}
 #audio-lab input[type=checkbox] {accent-color:var(--accent);}
+#audio-lab.visual-projection {
+  position:fixed;inset:0;width:100%;height:100%;max-height:none;margin:0;
+  padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+}
+#audio-lab.visual-projection #lab-content > .lab-card:not(:first-of-type) {display:none;}
+#audio-lab.visual-projection .lab-canvas {width:100%;height:clamp(170px,62dvh,800px);background:#100c19;}
 @media (max-width:680px) {
   #audio-lab {padding:9px;}
   #lab-content {grid-template-columns:minmax(0,1fr);}

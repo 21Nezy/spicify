@@ -2,6 +2,7 @@ const crypto=require('node:crypto');
 const totp=require('./totp');
 const {promisify}=require('node:util');
 const {rateLimit}=require('express-rate-limit');
+const studioPreferences=require('../../dist/studio-preferences');
 const scrypt=promisify(crypto.scrypt);
 const DEVICE_ALIVE=22000, SESSION=30*86400000, COMMAND_TTL=32000;
 const idOk=value=>typeof value==='string'&&/^[\w.-]{1,120}$/.test(value);
@@ -62,7 +63,12 @@ function changes(input){
   });
  }
  if(input.preferences&&typeof input.preferences==='object'){
-  output.preferences=Object.fromEntries(Object.entries(input.preferences).filter(([key,value])=>own(preferenceValues,key)&&preference(key,value)));
+  output.preferences=Object.fromEntries(Object.entries(input.preferences).flatMap(([key,value])=>{
+   if(own(preferenceValues,key)&&preference(key,value))return [[key,value]];
+   if(!studioPreferences.keys.includes(key)||!own(value,'value')||Object.keys(value).length!==1)return [];
+   const valid=studioPreferences.validate(key,value.value);
+   return valid===undefined?[]:[[key,{value:valid}]];
+  }));
  }
  return output;
 }
@@ -129,7 +135,7 @@ function safeMaps(doc){
  return doc;
 }
 
-module.exports=function mountConnect(app,express,{db,publicMode}){
+module.exports=function mountConnect(app,express,{db,publicMode,publicTracks,publishedAudioSize,socialAdmin={}}){
  const url=process.env.SPICIFY_DATABASE_URL;
  let site;
  try{const parsed=new URL(process.env.SPICIFY_CONNECT_ORIGIN||process.env.SPICIFY_PUBLIC_ORIGIN);if(parsed.protocol==='https:')site=parsed;}catch{}
@@ -149,11 +155,40 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   pool=new Pool({connectionString:url,max:5,connectionTimeoutMillis:5000});
   pool.on('error',()=>console.error('Connexion PostgreSQL Connect interrompue.'));
  }else if(!publicMode)db.exec('CREATE TABLE IF NOT EXISTS connect_accounts (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, data TEXT NOT NULL)');
+ const accounts=pool?'spicify_connect_accounts':'connect_accounts';
+ const socialSchema=`
+   CREATE TABLE IF NOT EXISTS spicify_social_pairs (
+    a text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    b text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    state text NOT NULL CHECK(state IN ('none','pending','friends')),
+    sender text, block_a integer NOT NULL, block_b integer NOT NULL,
+    updated bigint NOT NULL, revision integer NOT NULL, PRIMARY KEY(a,b)
+   );
+   CREATE INDEX IF NOT EXISTS spicify_social_pairs_by_second ON spicify_social_pairs(b);
+   CREATE TABLE IF NOT EXISTS spicify_collaborative_playlists (
+    id text PRIMARY KEY, owner text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    data text NOT NULL, audience text NOT NULL, updated bigint NOT NULL, revision integer NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS spicify_collaborative_playlists_by_owner ON spicify_collaborative_playlists(owner);
+   CREATE TABLE IF NOT EXISTS spicify_social_reports (
+    id text PRIMARY KEY, reporter text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    target text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE, category text NOT NULL,
+    created bigint NOT NULL, bucket bigint NOT NULL, status text NOT NULL, reviewed bigint,
+    UNIQUE(reporter,target,bucket)
+   );
+   CREATE INDEX IF NOT EXISTS spicify_social_reports_recent ON spicify_social_reports(created);
+   CREATE TABLE IF NOT EXISTS spicify_social_moderation_log (
+    id text PRIMARY KEY, target text NOT NULL REFERENCES ${accounts}(id) ON DELETE CASCADE,
+    decision text NOT NULL, created bigint NOT NULL, UNIQUE(target,created)
+   );
+ `;
+ if(!pool&&!publicMode)db.exec(socialSchema);
  async function ensure(){
   if(!pool)return;
   initialized ||= pool.query(`
    CREATE TABLE IF NOT EXISTS spicify_connect_accounts (id text PRIMARY KEY, username text UNIQUE NOT NULL, data jsonb NOT NULL);
    CREATE UNIQUE INDEX IF NOT EXISTS spicify_verified_email_v1 ON spicify_connect_accounts ((data->>'email')) WHERE data ? 'email';
+   ${socialSchema}
   `)
     .catch(failure=>{initialized=null;throw failure;});
   await initialized;
@@ -340,6 +375,36 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   standardHeaders:false,legacyHeaders:false,validate:{xForwardedForHeader:false},
   handler:(req,res)=>res.status(429).json({error:'Trop de tentatives. Réessaie plus tard.'})});
  router.get('/status',(req,res)=>res.json({enabled,cloud:Boolean(pool),emailReady}));
+ const analysisLimit=rateLimit({windowMs:60000,limit:160,keyGenerator:()=> 'audio-analysis',standardHeaders:false,legacyHeaders:false,
+  message:{error:'Trop de demandes d’analyse. Réessaie dans un instant.'}});
+ router.post('/audio-analysis',analysisLimit,wrap(async(req,res)=>{
+  const input=req.body||{};
+  if(!/^Bearer [\da-f-]{36}\.[A-Za-z0-9_-]{43}$/i.test(req.get('authorization')||''))throw error(401,'Connecte-toi à Spicify Connect.');
+  if(!idOk(input.track)||!Number.isSafeInteger(input.size)||input.size<1)throw error(400,'Référence audio invalide.');
+  const validSize=publishedAudioSize?await publishedAudioSize(input.track):null;
+  const analysis=await authenticate(req,doc=>{
+   if(validSize!==input.size)throw error(404,'Titre indisponible dans le catalogue.');
+   const records=Array.isArray(doc.audioAnalysis)?doc.audioAnalysis:[];
+   if(input.measurements===undefined)return records.find(record=>record.track===input.track&&record.size===validSize)?.measurements||null;
+   const source=input.measurements;
+   if(!source||source.method!==2||!Number.isFinite(source.seconds)||source.seconds<=0||source.seconds>90)
+    throw error(400,'Mesures audio invalides.');
+   const bounds={rms:[-240,30],peak:[-240,30],crest:[0,120],dynamicRange:[0,120],centroid:[0,24000],bpm:[35,300],lufs:[-70,30]};
+   const measurements={method:2,seconds:source.seconds,...Object.fromEntries(Object.entries(bounds).map(([field,[min,max]])=>{
+    const value=source[field];
+    if(value===undefined||value===null)return [field,null];
+    if(!Number.isFinite(value)||value<min||value>max)throw error(400,'Mesures audio invalides.');
+    return [field,Number(value.toFixed(3))];
+   }))};
+   if(source.key!==undefined&&source.key!==null){
+    if(typeof source.key!=='string'||!/^[A-G]#? (?:major|minor)$/.test(source.key))throw error(400,'Tonalité invalide.');
+    measurements.key=source.key;
+   }
+   doc.audioAnalysis=[{track:input.track,size:validSize,measurements},...records.filter(record=>record.track!==input.track)].slice(0,120);
+   return measurements;
+  });
+  res.json({analysis});
+ }));
  router.post('/register',authLimit,wrap(async(req,res)=>{
   if(registrationMode==='closed')throw error(403,'Les inscriptions sont fermées.');
   if(registrationMode==='invite'){
@@ -492,7 +557,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
   const result=await reauthenticate(req,(doc,device,now)=>({
    format:'spicify-connect-export',version:1,exportedAt:new Date(now).toISOString(),
    profile:profile(doc),sessions:sessions(doc,device,now),loginAudit:doc.loginAudit||[],library:doc.state,
-   playback:doc.playback||null
+   playback:doc.playback||null,social:doc.social||null
   }));
   res.json(result);
  }));
@@ -598,7 +663,7 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
    return {
     username:doc.username,displayName:doc.displayName||doc.username,self:device.id,devices:activeDevices(doc,now),activeDevice:doc.activeDevice,
     playback:doc.playback,feedback:doc.feedback||'',transfer:doc.transfer?{target:doc.transfer.target,expires:doc.transfer.expires}:null,
-    revision:doc.state.revision,
+    revision:doc.state.revision,studioPreferences:true,
     state:Number(req.body?.revision)===doc.state.revision?null:doc.state,
     commands:doc.commands.filter(command=>command.target===device.id)
    };
@@ -659,6 +724,40 @@ module.exports=function mountConnect(app,express,{db,publicMode}){
    return {ok:true};
   }));
  }));
+ const socialReads=new Set(['/social/me','/social/find','/social/notifications','/social/blend',
+  '/social/playlists','/social/playlist-open','/social/jams','/social/jam-open','/social/recap-open']);
+ const socialLimit=rateLimit({windowMs:60000,limit:40,keyGenerator:req=>
+  hash(req.get('authorization')||'')+(socialReads.has(req.path)?':read':':write'),
+  standardHeaders:false,legacyHeaders:false,message:{error:'Trop de demandes sociales. Réessaie dans un instant.'}});
+ async function socialQuery(sql,args){
+  if(pool){
+   await ensure();
+   let parameter=0;
+   return pool.query(sql.replace(/\?/g,()=>'$'+(++parameter)),args);
+  }
+  const statement=db.prepare(sql);
+  return statement.reader?{rows:statement.all(...args)}:{rowCount:statement.run(...args).changes};
+ }
+ const pausedExpression=pool?"u.data->'social'->>'paused' = 'true'":"json_extract(u.data,'$.social.paused') = 1";
+ if(enabled)socialAdmin.cloudStats=async()=>{
+  if(pool){
+   await ensure();
+   const result=await pool.query(`SELECT count(DISTINCT a.id) AS accounts,
+    count(s.device) FILTER (WHERE CASE WHEN jsonb_typeof(s.device->'expires')='number' THEN (s.device->'expires')::numeric>$1 ELSE false END) AS sessions
+    FROM spicify_connect_accounts a LEFT JOIN LATERAL
+    jsonb_each(CASE WHEN jsonb_typeof(a.data->'devices')='object' THEN a.data->'devices' ELSE '{}'::jsonb END)
+    AS s(id,device) ON true`,[Date.now()]);
+   const {accounts,sessions}=result.rows[0]||{};
+   return {accounts:accounts==null?null:Number(accounts),sessions:sessions==null?null:Number(sessions)};
+  }
+  const now=Date.now();
+  const row=db.prepare(`SELECT COUNT(DISTINCT a.id) AS accounts,
+   COALESCE(SUM(CASE WHEN json_extract(s.value,'$.expires')>? THEN 1 ELSE 0 END),0) AS sessions
+   FROM connect_accounts a LEFT JOIN json_each(a.data,'$.devices') s ON true`).get(now);
+  return row;
+ };
+ if(enabled)require('./social')({router,wrap,authenticate,storage:{query:socialQuery,accounts,pausedExpression},middleware:socialLimit,error,
+  publicTracks,admin:socialAdmin});
  app.use('/api/connect',router);
  return enabled;
 };

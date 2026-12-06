@@ -11,8 +11,9 @@
         if(!response.ok||!(await response.json()).available)return;
       }catch{return;}
       active=true;
-      target.textContent='↓ Installer Spicify pour Windows';
-      target.onclick=()=>location.assign(url);
+      $('windows-install-link').href=url;
+      $('windows-install-link').className='import-button';
+      $('windows-install-link').hidden=false;
       const open=element('a','install','Ouvrir dans l’application');
       open.href='spicify://settings';
       document.querySelector('.top-start').append(open);

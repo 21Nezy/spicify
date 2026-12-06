@@ -1,11 +1,33 @@
 (() => {
   const panel=$('connect-dialog'), status=$('connect-status'), form=$('connect-auth'), main=$('connect-main');
+  main.prepend(main.querySelector('.connect-devices-card'),main.querySelector('.connect-playback-card'));
   const pendingButton=$('connect-pending'), panelPending=$('connect-panel-pending'), selector=$('connect-queue-track');
   const locale=(fr,en)=>uiLanguage==='en'?en:fr;
   const localHost=/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
   const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
   const deviceType=apple?'iphone':/Windows/.test(navigator.userAgent)?'windows':/Android/.test(navigator.userAgent)?'android':'web';
   const sharedKeys=['theme','accent','accentEnabled','dynamicColors','motion','autoplay','sort','shuffle','repeat','crossfade'];
+  const studioSchema=window.spicifyStudioPreferences;
+  const studioEnabled=()=>read('connect-studio-enabled',false)===true;
+  function localStudio(){
+    return Object.fromEntries(studioSchema.keys.flatMap(key=>{
+      if(localStorage.getItem(storagePrefix+key)===null)return [];
+      const value=studioSchema.validate(key,read(key,null));
+      return value===undefined?[]:[[key,{value}]];
+    }));
+  }
+  function applyStudio(preferences){
+    if(!studioEnabled())return;
+    const changed=[];
+    for(const key of studioSchema.keys){
+      if(!Object.hasOwn(preferences,key))continue;
+      const value=studioSchema.validate(key,preferences[key]?.value);
+      if(value===undefined||JSON.stringify(value)===JSON.stringify(studioSchema.validate(key,read(key,null))))continue;
+      save(key,value);
+      changed.push(key);
+    }
+    if(changed.length)window.dispatchEvent(new CustomEvent('spicify:studio-sync',{detail:changed}));
+  }
   const nameDefaults={iphone:'iPhone / iPad',windows:'PC Windows',android:'Android',web:'Navigateur'};
   const desktop=window.spicifyDesktop;
   const saveSession=value=>desktop?desktop.saveCredential(value):save('connect-session',value);
@@ -46,7 +68,7 @@
         return [list.connectId||list.id,{name:list.name,tracks:[...local,...remote].slice(0,500),cover:list.cover||null}];
       })),
       history:history.map(ref).filter(Boolean).slice(0,200),
-      preferences:Object.fromEntries(sharedKeys.map(key=>[key,settings[key]])),
+      preferences:{...Object.fromEntries(sharedKeys.map(key=>[key,settings[key]])),...(studioEnabled()?localStudio():{})},
     };
   }
   function difference(old,next){
@@ -115,6 +137,7 @@
     }
     history=[...new Set(model.history.map(ref=>findTrack(ref,library)?.id).filter(Boolean))].slice(0,200);
     for(const key of sharedKeys)if(own(model.preferences,key))settings[key]=model.preferences[key];
+    applyStudio(model.preferences);
   }
   function persistModel(){
     save('favorites',[...favorites]);save('favorite-dates',favoriteDates);save('playlists',playlists);save('history',history);
@@ -139,14 +162,27 @@
     if(!response.ok)throw Object.assign(Error(result.error||'Spicify Connect est indisponible.'),{status:response.status});
     return result;
   }
+  window.spicifyAudioAnalysisCloud=()=>{
+    const credentials=session;
+    if(!credentials)return null;
+    return async entry=>{
+      if(credentials!==session)return null;
+      const result=await request('audio-analysis',entry,credentials);
+      return credentials===session?result:null;
+    };
+  };
   function localCopy(){
-    return {favorites:[...favorites],playlists,history,settings:{...settings},position:lastPosition,queue:[...queue]};
+    return {favorites:[...favorites],playlists,history,settings:{...settings},position:lastPosition,queue:[...queue],studio:localStudio()};
   }
   function restoreLocal(message){
     const restore=original();
     if(restore){
       for(const key of ['favorites','playlists','history','settings','position'])save(key,restore[key]);
       save('connect-restore-queue',restore.queue||[]);
+      if(restore.studio)for(const key of studioSchema.keys){
+        if(own(restore.studio,key))save(key,restore.studio[key].value);
+        else localStorage.removeItem(storagePrefix+key);
+      }
     }
     saveSession(null);save('connect-checkpoint',null);save('connect-local-before',null);
     if(message)save('connect-flash',message);
@@ -158,7 +194,34 @@
   $('connect-host-label').hidden=!localHost;
   $('connect-device-name').value=nameDefaults[deviceType];
   $('connect-host').value=read('connect-origin','');
+  window.spicifySocialRequest=(route,body)=>{
+    if(!['me','profile','find','relationship','blend','notifications','report','playlists','playlist-create','playlist-open','playlist-change','jams','jam-create','jam-open','jam-change','recap-manage','recap-open'].includes(route)||!session)
+      return Promise.reject(Error(locale('Connecte-toi pour ouvrir ton espace social.','Sign in to open your social space.')));
+    const active=session;
+    return request('social/'+route,body,active).then(result=>{
+      if(session!==active)throw Error(locale('Le compte actif a changé.','The active account changed.'));
+      return result;
+    });
+  };
   const menu=$('account-menu');
+  const studioSync=element('input','','');
+  studioSync.type='checkbox';
+  studioSync.id='connect-studio-sync';
+  studioSync.checked=studioEnabled();
+  const studioSyncLabel=element('label','studio-field','');
+  studioSyncLabel.append(studioSync,locale('Synchroniser le Studio avec mon compte','Sync Studio with my account'));
+  const studioSyncHint=element('p','studio-status',locale(
+    'Sur un compte déjà configuré, les réglages enregistrés en ligne sont récupérés à la prochaine synchronisation.',
+    'On an existing account, saved cloud settings are loaded on the next sync.'));
+  $('connect-account').append(studioSyncLabel,studioSyncHint);
+  let fetchStudio=false;
+  studioSync.onchange=()=>{
+    const previous=original();
+    if(studioSync.checked&&previous&&!own(previous,'studio'))save('connect-local-before',{...previous,studio:localStudio()});
+    save('connect-studio-enabled',studioSync.checked);
+    fetchStudio=studioSync.checked;
+    if(session)schedule(0);
+  };
   function openAccount(section){
     menu.open=false;
     $('open-connect').click();
@@ -176,9 +239,7 @@
   menu.ontoggle=()=>{
     if(!menu.open)return;
     $('account-menu-admin').hidden=true;
-    fetch('/api/admin/library/session',{signal:AbortSignal.timeout(3500)})
-      .then(response=>response.ok?response.json():null)
-      .then(result=>{if(menu.open)$('account-menu-admin').hidden=!result?.authorized;}).catch(()=>{});
+    window.spicifyLibraryAuthorized?.().then(authorized=>{if(menu.open)$('account-menu-admin').hidden=!authorized;});
   };
   document.addEventListener('pointerdown',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;});
   document.addEventListener('keydown',event=>{
@@ -196,12 +257,14 @@
   function authMode(register){
     const fields=$('connect-register-fields');
     fields.hidden=fields.disabled=!register;
+    $('connect-name-caption').textContent=uiLanguage==='en'?(register?'Username':'Username or email'):(register?'Identifiant':'Identifiant ou e-mail');
     $('connect-password').autocomplete=register?'new-password':'current-password';
     $('connect-tab-login').setAttribute('aria-pressed',String(!register));
     $('connect-tab-register').setAttribute('aria-pressed',String(register));
     form.querySelector('[value=login]').hidden=register;
     form.querySelector('[value=register]').hidden=!register;
     $('connect-password-strength').hidden=!register;
+    $('connect-forgot').hidden=register||Boolean(session);
     $('connect-login-factor').hidden=true;
     $('connect-login-code').disabled=true;$('connect-login-code').value='';
     status.textContent='';
@@ -438,6 +501,7 @@
       save('connect-checkpoint',null);
       revision=-1;revisionCache=-1;baseline=null;firstMerge=merge;firstPreferences=merge&&action==='register';
       window.spicifyConnectActive=true;showConnection();acquire();void loadAccount();
+      window.dispatchEvent(new Event('spicify:connect-signed-in'));
     }catch(error){status.textContent=error.message;}
     finally{if(button)button.disabled=false;}
   };
@@ -540,12 +604,18 @@
         diff=difference(stateBlank(),sent);
         if(!firstPreferences)delete diff.preferences;
       }
+      const studioRefresh=fetchStudio;
+      if(!batch&&studioRefresh&&diff.preferences){
+        diff={...diff,preferences:Object.fromEntries(Object.entries(diff.preferences).filter(([key])=>!studioSchema.keys.includes(key)))};
+        if(!Object.keys(diff.preferences).length)delete diff.preferences;
+      }
       if(batch)diff=batch.diff;
       else if(Object.keys(diff).length)batch={id:crypto.randomUUID(),diff,sent};
       const started=performance.now();
-      const result=await request('sync',{revision:baseline?Math.max(revision,revisionCache):-1,changes:diff,
+      const result=await request('sync',{revision:baseline&&!studioRefresh?Math.max(revision,revisionCache):-1,changes:diff,
         patchId:batch?.id,playback:playback(),acks:sentAcks},activeSession);
       if(session!==activeSession)return;
+      if(studioRefresh)fetchStudio=false;
       diagnostic.latency=Math.round(performance.now()-started);
       diagnostic.lastSync=new Date().toISOString();
       if(hadFailure){diagnostic.reconnections++;hadFailure=false;}
@@ -558,6 +628,9 @@
         const model=fromServer(result.state);
         project(model);
         baseline=capture();
+        if(result.studioPreferences&&studioEnabled()){
+          for(const key of studioSchema.keys)if(!own(model.preferences,key))delete baseline.preferences[key];
+        }
         if(Object.keys(during).length)project(applyDiff(model,during));
         persistModel();
         revision=revisionCache=result.revision;
@@ -681,7 +754,8 @@
     $('account-menu-account').textContent=session?'Mon compte':'Se connecter';
     $('open-connect').classList.toggle('is-connected',Boolean(session&&online));
     if(!panel.open)return;
-    form.hidden=Boolean(session);main.hidden=!session;$('connect-forgot').hidden=Boolean(session);
+    form.hidden=Boolean(session);main.hidden=!session;
+    $('connect-forgot').hidden=Boolean(session)||!$('connect-register-fields').hidden;
     if(!session){status.textContent=lastMessage||'Utilise le même compte sur tes appareils.';return;}
     status.textContent=[session.username,online?locale('Synchronisé','Synced'):locale('Connexion en cours…','Connecting…'),lastMessage||snapshot?.feedback].filter(Boolean).join(' · ');
     const devices=$('connect-devices');devices.replaceChildren();

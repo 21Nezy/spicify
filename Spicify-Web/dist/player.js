@@ -104,7 +104,11 @@
   const playlist=action('Ajouter à une playlist',()=>$('now-add-playlist').click());
   actions.append(favorite,playlist);$('stage-artist').after(meta,actions);
   const mode=element('select','stage-display-mode','');mode.setAttribute('aria-label','Mode plein écran');
-  for(const name of ['Split','Focus','Cinema','Minimal','Karaoke'])mode.append(new Option(name,name.toLowerCase()));
+  for(const [name,label] of [['split',fr('Pochette et paroles','Cover and lyrics')],['focus','Focus'],
+    ['cinema',fr('Cinéma','Cinema')],['ambient',fr('Ambiance','Ambient')],['vinyl',fr('Vinyle','Vinyl')],
+    ['audiophile','Audiophile'],['minimal',fr('Minimal','Minimal')],['karaoke','Karaoké']]){
+    mode.append(new Option(label,name));
+  }
   const saved=read('stage-mode','split');
   function applyMode(name){
     mode.value=name;
@@ -119,10 +123,15 @@
   $('stage-focus').onclick=()=>applyMode(mode.value==='focus'?'split':'focus');
   applyMode([...mode.options].some(option=>option.value===saved)?saved:'split');
   window.addEventListener('spicify:mini-update',()=>window.spicifyPlayer?.controls());
+  let previousControls;
   window.spicifyPlayer={
     seeking:id=>seeking.has(id),
     controls(){
-      lead.dataset.playing=String(playbackIsActive());
+      const playing=String(playbackIsActive());
+      if(lead.dataset.playing!==playing)lead.dataset.playing=playing;
+      const state=JSON.stringify([current,settings.volume,settings.shuffle,settings.repeat,audio.loop,favorites.has(current)]);
+      if(state===previousControls)return;
+      previousControls=state;
       $('repeat').dataset.once=String(audio.loop);
       volume.value=settings.volume;
       shuffle.setAttribute('aria-pressed',String(settings.shuffle));
