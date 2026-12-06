@@ -94,12 +94,19 @@
 :root[data-dynamic-colors=false] .web-desktop #resume-card .resume-button {background:var(--raised);}
 .web-desktop #resume-card .resume-label {gap:3px;}
 .web-desktop #resume-card progress {height:4px;margin-top:5px;width:min(260px,100%);}
-.web-desktop .highlights :is(#cards,.discovery-grid,.home-playlist-cards) {
+.web-desktop .highlights :is(#cards,.home-playlist-cards) {
   grid-template-columns:repeat(auto-fit,minmax(min(var(--home-card-min),100%),1fr));gap:10px;
 }
 .web-desktop #cards {--home-card-min:148px;grid-template-columns:repeat(auto-fit,minmax(min(148px,100%),1fr));}
 .web-desktop #resume-card {width:min(100%,520px);}
 .web-desktop .recent-list {grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));}
+.web-desktop .highlights .discovery-grid:not(.recent-list) {
+  grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),180px));
+  gap:10px;
+}
+.web-desktop .highlights .home-playlist-cards {
+  grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),190px));
+}
 .web-desktop .recent-list .discovery-card {display:flex;align-items:center;}
 .web-desktop .recent-list .discovery-card img {width:42px;height:42px;flex:none;}
 .web-desktop #cards .mix-tile {min-width:0;}

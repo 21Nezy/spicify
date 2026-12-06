@@ -317,6 +317,28 @@
     target.scrollIntoView({block:'nearest'});
   }};
 
+  const labButton=$('open-audio-lab');
+  labButton.onclick=function loadAudioLab(){
+    if(labButton.getAttribute('aria-busy')==='true')return;
+    labButton.setAttribute('aria-busy','true');
+    soundEngine.requestLab(true);
+    const script=document.createElement('script');
+    script.src='./audio-lab.js?v=730.1';
+    const failed=()=>{
+      labButton.removeAttribute('aria-busy');
+      soundEngine.requestLab(false);
+      script.remove();
+      notice(label('Audio Lab est indisponible. Réessaie dans un instant.','Audio Lab is unavailable. Try again shortly.'));
+    };
+    script.onerror=failed;
+    script.onload=()=>{
+      if(labButton.onclick===loadAudioLab){failed();return;}
+      labButton.removeAttribute('aria-busy');
+      labButton.click();
+    };
+    document.head.append(script);
+  };
+
   const canvas=$('audio-visualizer'), draw=canvas.getContext('2d');
   let frame=0, previous=0, frequencies, wave;
   const onScreen=()=>stage.open && !stage.classList.contains('focus-mode') && stage.dataset.mode!=='ambient' &&

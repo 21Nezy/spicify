@@ -194,7 +194,7 @@
       [[copy('Zoom et densité','Zoom and density'),()=>focusSetting('#zoom-heading')],
        [copy('Animations','Motion settings'),()=>focusSetting('#motion')]]],
     ['diagnostics','Diagnostics','Diagnostics',copy('Consulte le signal audio ou vérifie la connexion entre appareils.','Inspect audio output or check the connection between devices.'),
-      [['Audio Lab',destination('open-audio-lab')],
+      [[copy('Audio Lab et visualiseurs','Audio Lab and visualizers'),destination('open-audio-lab')],
        [copy('Diagnostic Connect','Connect diagnostics'),destination('open-connect',()=>{$('connect-diagnostics').open=true;})]]]
   ];
   for(const [id,fr,en,description,links] of panels)window.spicifySettings?.add(id,fr,en,description,links);

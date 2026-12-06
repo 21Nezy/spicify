@@ -49,6 +49,47 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
    for(let i=0;i<60&&!tracks().length;i++)await new Promise(resolve=>setTimeout(resolve,75));
    if(!tracks().length)throw Error('Missing fixture catalogue');
  });
+ if(process.env.SPICIFY_TEST_FOUNDATION){
+   const before=process.env.SPICIFY_TEST_FOUNDATION==='before';
+   await send('Emulation.setTouchEmulationEnabled',{enabled:false});
+   await send('Emulation.setDeviceMetricsOverride',{width:1920,height:1080,deviceScaleFactor:1,mobile:false});
+   await pause(180);
+   const originalWidth=await run(()=>{
+     const fixture=tracks()[0];
+     const grid=element('div','discovery-grid','');
+     const card=element('button','discovery-card','');
+     const image=new Image();image.src='./spicify-black-512.png';image.alt='';
+     card.append(image,element('strong','track-title',fixture.title));grid.append(card);
+     $('home-discovery').replaceChildren(grid);
+     grid.scrollIntoView();
+     return image.getBoundingClientRect().width;
+   });
+   assert.ok(before?originalWidth>400:originalWidth<=180,`Single cover width: ${originalWidth}`);
+   await screenshot(before?'avant-accueil':'apres-accueil');
+   await size(390,844);
+   const mobile=await run(()=>{
+     const bar=document.querySelector('.phone-mini');
+     const navigation=document.querySelector('.mobile-navigation');
+     const initial=bar.getBoundingClientRect().height;
+     const neutralBottom=navigation.getBoundingClientRect().bottom;
+     const track=tracks()[0];
+     lastPosition={id:track.id,seconds:4};
+     render();
+     return {initial,neutralBottom,viewport:innerHeight,height:bar.getBoundingClientRect().height,
+       title:bar.querySelector('strong').textContent,expected:track.title,paused:audio.paused,progress:bar.querySelector('progress').value};
+   });
+   assert.equal(mobile.initial,0);
+   assert.ok(Math.abs(mobile.neutralBottom-mobile.viewport)<2,JSON.stringify(mobile));
+   assert.equal(mobile.paused,true);
+   if(!before){
+     assert.ok(mobile.height>0&&mobile.progress>0,JSON.stringify(mobile));
+     assert.equal(mobile.title,mobile.expected);
+   }
+   await screenshot(before?'avant-mini':'apres-mini');
+   console.log(JSON.stringify({originalWidth,mobile}));
+   assert.deepEqual(errors,[]);
+   return;
+ }
  if(process.env.SPICIFY_TEST_WEB_DESIGN==='1'){
    await send('Emulation.setTouchEmulationEnabled',{enabled:false});
    for(const [width,height] of [[1280,720],[1920,1080]]){
@@ -234,11 +275,11 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
      const currentVersion=apply.hidden&&updates.textContent.includes('Spicify est à jour');
      const fetchPage=window.fetch;
      window.fetch=(url,options)=>String(url).includes('spicify-update=1')
-       ? Promise.resolve(new Response('<meta name="spicify-version" content="7.61.0">'))
+       ? Promise.resolve(new Response('<meta name="spicify-version" content="99.0.0">'))
        : fetchPage(url,options);
      check.click();
      await until(()=>!check.disabled);
-     const newVersion=!apply.hidden&&updates.textContent.includes('7.61.0');
+     const newVersion=!apply.hidden&&updates.textContent.includes('99.0.0');
      window.fetch=(url,options)=>String(url).includes('spicify-update=1')?Promise.reject(Error('offline')):fetchPage(url,options);
      check.click();await until(()=>!check.disabled);
      const offline=apply.hidden&&updates.textContent.includes('Vérification indisponible');

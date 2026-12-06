@@ -25,13 +25,18 @@
   const avatar=button('',()=>navigate('profile'));avatar.className='phone-avatar';avatar.setAttribute('aria-label',t('Profil'));avatar.append(icon('profile'));
   document.querySelector('.top-actions').prepend(avatar);
   const bar=node('div','phone-mini');
+  bar.hidden=true;
   const image=node('img','');image.alt='';
   const title=node('strong',''),artist=node('small',''),copy=node('span','phone-copy');
   copy.append(title,artist);
   const open=button('',()=>$('fullscreen').click());open.className='phone-open';open.setAttribute('aria-label','Ouvrir le lecteur');open.append(image,copy);
   const favorite=node('button','');favorite.type='button';
   favorite.className='favorite-button phone-favorite';
-  const play=button('▶',()=>$('play').click()),next=button('⏭',()=>$('next').click());
+  const play=button('▶',()=>{
+    const saved=!current&&tracks().find(item=>item.id===lastPosition?.id);
+    if(saved)playTrack(saved,lastPosition.seconds);
+    else $('play').click();
+  }),next=button('⏭',()=>$('next').click());
   next.setAttribute('aria-label','Suivant');
   const progress=node('progress','');progress.max=1;progress.setAttribute('aria-label','Progression');
   bar.append(open,favorite,play,next,progress);nav.before(bar);
@@ -247,9 +252,8 @@
     document.body.classList.toggle('phone-ui',phone.matches);
     const report=document.querySelector('.playback-report');
     if(report)(phone.matches?bar:document.querySelector('body > footer')).append(report);
-    if(phone.matches)write(true);
+    if(phone.matches){write(true);update();}
   }
-  phone.addEventListener('change',toggle);toggle();
   const viewport=window.visualViewport;
   function keyboard(){
     const focused=document.activeElement?.matches('input:not([type=range]):not([type=checkbox]),textarea,[contenteditable=true]');
@@ -260,22 +264,28 @@
   let miniState;
   function update(){
     if(!phone.matches)return;
-    const url=$('player-artwork').querySelector('img')?.src;
-    const playing=playbackIsActive(),name=$('playing').textContent,creator=$('artist').textContent;
-    const state=JSON.stringify([current,playing,name,creator,url,favorites.has(current)]);
+    const id=current||lastPosition?.id;
+    const track=id&&tracks().find(item=>item.id===id);
+    const url=track?.artwork||'./spicify-black-192.png';
+    const playing=Boolean(current&&playbackIsActive());
+    const state=JSON.stringify([track?.id,playing,track?.title,track?.artist,url,favorites.has(id),Boolean(current)]);
     if(state!==miniState){
       miniState=state;
-      title.textContent=name;artist.textContent=creator;bar.hidden=!current;
+      title.textContent=track?.title||'';artist.textContent=track?.artist||'';bar.hidden=!track;
+      open.disabled=next.disabled=!current;
       if(url&&image.src!==url)image.src=url;
       play.textContent=playing?'Ⅱ':'▶';play.setAttribute('aria-label',t(playing?'Pause':'Lecture'));
-      configureFavoriteButton(favorite,tracks().find(item=>item.id===current));
+      configureFavoriteButton(favorite,track);
     }
-    progress.value=audio.duration>0&&Number.isFinite(audio.duration)?audio.currentTime/audio.duration:0;
+    const duration=current?audio.duration:track?.duration;
+    const seconds=current?audio.currentTime:lastPosition?.seconds;
+    progress.value=duration>0&&Number.isFinite(duration)?Math.min(1,(seconds||0)/duration):0;
     const time=audio.duration>0&&Number.isFinite(audio.duration)?'−'+formatTime(Math.max(0,audio.duration-audio.currentTime)):'';
     if(remaining.textContent!==time)remaining.textContent=time;
   }
   const remaining=node('output','phone-remaining');
   $('stage-time').after(remaining);
+  phone.addEventListener('change',toggle);toggle();
   window.addEventListener('spicify:mini-update',update);update();
   const extras=node('div','phone-stage-actions');
   const saveOffline=button('↓',async()=>{

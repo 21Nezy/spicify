@@ -1,5 +1,14 @@
 .phone-mini,.phone-library,.phone-search-tools,.phone-stage-actions,#phone-back,.phone-quality-picker,.phone-remaining,.phone-settings-options {display:none;}
-body.phone-ui {height:100vh;height:100dvh;min-height:0;grid-template-rows:auto minmax(0,1fr) auto auto;overflow:hidden;padding-bottom:0;}
+body.phone-ui {
+  height:100vh;height:100dvh;min-height:0;grid-template-columns:minmax(0,1fr);
+  grid-template-areas:"header" "library" "mini" "navigation";
+  grid-template-rows:auto minmax(0,1fr) auto auto;overflow:hidden;padding-bottom:0;
+}
+.phone-ui > .top {grid-area:header;}
+.phone-ui > .workspace {grid-area:library;}
+.phone-ui > .phone-mini {grid-area:mini;}
+.phone-ui > .mobile-navigation {grid-area:navigation;}
+.phone-ui > #notice:not(:popover-open) {position:fixed;}
 .phone-ui > footer {display:none;}
 .phone-ui .top {padding:4px max(10px,env(safe-area-inset-right)) 5px max(10px,env(safe-area-inset-left));}
 .phone-ui .top button,.phone-ui #phone-back {min-height:44px;min-width:44px;}
