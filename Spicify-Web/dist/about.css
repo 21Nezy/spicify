@@ -22,4 +22,8 @@ figcaption {font-size:.84rem;margin-block-start:.4rem;}
 .features article,.details {background:#241a2d;border:1px solid #483650;border-radius:1rem;padding:clamp(.8rem,2.7vw,1.65rem);}
 .features p,.details :is(h3,p) {margin-block-start:.55rem;}
 .details {margin-block:1.1rem;}
+.info-page {max-width:920px;padding-block:clamp(28px,6vw,68px);}
+.info-page h1 {font-size:clamp(2rem,5vw,3.8rem);max-width:none;overflow-wrap:anywhere;margin-bottom:12px;}
+.info-page .details {margin-block:16px;}
+.page-actions {display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin-top:16px;}
 @media(max-width:760px){.intro,.features {grid-template-columns:1fr;}.site-header {padding-block:12px;}}

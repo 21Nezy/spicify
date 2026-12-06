@@ -79,6 +79,11 @@
     }));
     profileLinks.append(button(t('Téléchargements'),()=>{navigate('library');$('search').value='';document.querySelector('[data-view=local]').click();}));
     const about=node('a','',t('À propos'));about.href='./about.html';profileLinks.append(about);
+    for(const [url,label] of [['./privacy.html',uiLanguage==='en'?'Privacy policy':'Confidentialité'],['./download.html',uiLanguage==='en'?'Download Spicify':'Télécharger Spicify']]){
+      const link=node('a','',label);
+      link.href=url;
+      profileLinks.append(link);
+    }
     window.spicifyLibraryAuthorized?.().then(authorized=>{
       if(authorized&&page==='profile'&&about.isConnected)about.before(button(t('Gérer la bibliothèque'),()=>$('manage-library').click()));
     });
