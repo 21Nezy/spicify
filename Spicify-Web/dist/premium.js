@@ -225,24 +225,16 @@
     if (homeSignature === fingerprint) return;
     homeSignature=fingerprint;
     const byId=new Map(library.map(track=>[track.id,track]));
-    const seenCovers=new Set();
-    const recent=history.map(id=>byId.get(id)).filter(track=>{
-      if(!track)return false;
-      const key=track.artwork && track.album
-        ? normalize((track.albumArtist||track.artist)+' '+track.album) : track.artwork||track.id;
-      if(seenCovers.has(key))return false;
-      seenCovers.add(key);
-      return true;
-    }).slice(0,6);
+    const recent=[...new Set(history.map(id=>id.replace(/^offline-/,'')))].map(id=>byId.get(id)||byId.get('offline-'+id)).filter(Boolean).slice(0,6);
     const weight=track=>Number(favorites.has(track.id))*2+(listeningCounts.get(track.id)||0)+(deviceCounts[track.id]||0);
     discovery.replaceChildren();
-    const append = (title,cards) => {
+    const append = (title,cards,layout='') => {
       if (!cards.length) return;
       const section=element('section','discovery-section','');
-      const grid=element('div','discovery-grid','');
+      const grid=element('div','discovery-grid '+layout,'');
       grid.append(...cards); section.append(element('h2','',title),grid); discovery.append(section);
     };
-    append(text('Écoutés récemment','Recently played'),recent.map(track=>coverCard(track,track.title,track.artist,()=>playTrack(track))));
+    append(text('Écoutés récemment','Recently played'),recent.map(track=>coverCard(track,track.title,track.artist,()=>playTrack(track))),'recent-list');
     for (const [kind,label] of [['artists',text('Artistes préférés','Favorite artists')],['albums',text('Albums préférés','Favorite albums')]]) {
       const ranked=groups(kind,library).map(group=>({group,count:group.tracks.reduce((sum,track)=>sum+weight(track),0)}));
       ranked.sort((a,b)=>b.count-a.count);

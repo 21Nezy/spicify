@@ -84,6 +84,10 @@
 #now-queue {padding-left:22px; font-size:.82rem;}
 #now-queue button {border-radius:8px; background:var(--raised); margin-left:5px;}
 .workspace .lyrics-panel {background:color-mix(in srgb,var(--panel) 88%,transparent);}
+.mix-art .mix-art-name {position:absolute;inset:auto 10px 9px;color:inherit;font-size:.73rem;font-weight:700;line-height:1.25;text-align:left;}
+.mix-art[data-mix] {background-image:linear-gradient(125deg,#ffffff18,transparent 58%),repeating-linear-gradient(140deg,transparent 0 18px,#ffffff0a 19px 20px);}
+.discovery-grid.recent-list .discovery-card {grid-template-columns:42px minmax(0,1fr);align-items:center;}
+.discovery-grid.recent-list .discovery-card img {width:42px;height:42px;}
 footer {background:var(--player-bg); grid-template-columns:minmax(0,1fr) minmax(220px,1.3fr) minmax(0,1fr); gap:12px; border-top:1px solid var(--line); margin-top:8px; padding:5px 12px 7px;}
 footer .playing {display:flex; align-items:center; gap:8px;}
 .playing-copy {min-width:0;}

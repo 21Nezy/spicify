@@ -30,6 +30,7 @@
   }
   const nameDefaults={iphone:'iPhone / iPad',windows:'PC Windows',android:'Android',web:'Navigateur'};
   const desktop=window.spicifyDesktop;
+  let temporarySession=false;
   const saveSession=value=>desktop?desktop.saveCredential(value):save('connect-session',value);
   let session=desktop?desktop.credential():read('connect-session',null), checkpoint=read('connect-checkpoint',null);
   const original=()=>read('connect-local-before',null);
@@ -184,6 +185,7 @@
         else localStorage.removeItem(storagePrefix+key);
       }
     }
+    temporarySession=false;
     saveSession(null);save('connect-checkpoint',null);save('connect-local-before',null);
     if(message)save('connect-flash',message);
     session=null;window.spicifyConnectActive=false;restoringProfile=true;
@@ -462,6 +464,8 @@
     }
     if(!form.reportValidity())return;
     if(button)button.disabled=true;
+    form.setAttribute('aria-busy','true');
+    status.textContent=registering?'Création du compte…':'Connexion…';
     try{
       const origin=localHost?connectionUrl($('connect-host').value.trim()):'';
       const password=$('connect-password').value;
@@ -494,16 +498,21 @@
       $('connect-invite').value='';
       $('connect-show-password').checked=false;
       $('connect-password').type='password';
+      if(!connection.token||!connection.deviceId||!connection.username)throw Error('Le serveur Connect n’a pas renvoyé de session valide.');
+      const nextSession={...connection,origin};
+      const storageResult=saveSession(nextSession);
+      if(desktop&&['denied','invalid'].includes(storageResult))throw Error('Connect a accepté la connexion, mais Windows a rejeté la session locale.');
+      temporarySession=Boolean(desktop&&storageResult!=='saved'&&storageResult!==true);
       save('connect-local-before',localCopy());
-      session={...connection,origin};
-      if(!saveSession(session)&&desktop){session=null;throw Error('Le stockage sécurisé de Windows est indisponible.');}save('connect-origin',origin);
+      session=nextSession;
+      save('connect-origin',origin);
       save('connect-last-device',{origin,username,deviceId:session.deviceId});
       save('connect-checkpoint',null);
       revision=-1;revisionCache=-1;baseline=null;firstMerge=merge;firstPreferences=merge&&action==='register';
       window.spicifyConnectActive=true;showConnection();acquire();void loadAccount();
       window.dispatchEvent(new Event('spicify:connect-signed-in'));
     }catch(error){status.textContent=error.message;}
-    finally{if(button)button.disabled=false;}
+    finally{if(button)button.disabled=false;form.removeAttribute('aria-busy');}
   };
   $('connect-logout').onclick=async()=>{
     try{await request('device',{action:'disconnect',target:session.deviceId});restoreLocal();}
@@ -749,6 +758,7 @@
     return async()=>{try{await action();}catch(error){lastMessage=error.message;showConnection();}};
   }
   function showConnection(){
+    panel.classList.toggle('connect-entry',!session);
     for(const id of ['security','devices','logout'])$('account-menu-'+id).hidden=!session;
     $('account-menu-name').textContent=(session&&(snapshot?.displayName||window.spicifyProfileName||session.username))||'Spicify';
     $('account-menu-account').textContent=session?'Mon compte':'Se connecter';
@@ -757,7 +767,10 @@
     form.hidden=Boolean(session);main.hidden=!session;
     $('connect-forgot').hidden=Boolean(session)||!$('connect-register-fields').hidden;
     if(!session){status.textContent=lastMessage||'Utilise le même compte sur tes appareils.';return;}
-    status.textContent=[session.username,online?locale('Synchronisé','Synced'):locale('Connexion en cours…','Connecting…'),lastMessage||snapshot?.feedback].filter(Boolean).join(' · ');
+    status.textContent=[session.username,online?locale('Synchronisé','Synced'):locale('Connexion en cours…','Connecting…'),
+      temporarySession?locale('Session temporaire. Windows n’a pas pu l’enregistrer. Reconnecte-toi au prochain démarrage.',
+        'Temporary session. Windows could not save it. Sign in again next time.'):'',
+      lastMessage||snapshot?.feedback].filter(Boolean).join(' · ');
     const devices=$('connect-devices');devices.replaceChildren();
     for(const device of snapshot?.devices||[]){
       const row=element('article','connect-device','');

@@ -17,6 +17,17 @@
 #connect-queue li button {margin-inline-start:7px;padding:4px;}
 #open-connect.is-connected {color:var(--accent);border-color:var(--accent);}
 #connect-pending {background:var(--accent);color:#17131e;font-weight:650;}
+#connect-dialog.connect-entry {width:min(440px,calc(100% - 24px));}
+#connect-dialog.connect-entry #connect-auth,
+#connect-dialog.connect-entry #connect-register-fields {grid-template-columns:minmax(0,1fr);}
+.connect-entry .connect-heading {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;}
+.connect-entry .connect-heading > div::before {
+  content:"";display:block;width:44px;height:44px;margin-bottom:12px;border-radius:12px;
+  background:center / contain no-repeat url("./spicify-black-192.png");
+}
+.connect-entry [aria-busy=true] .connect-submit button {cursor:wait;}
+.connect-entry #connect-forgot:not([hidden]) {margin-top:10px;}
+.connect-entry #connect-status {overflow-wrap:anywhere;}
 @media (max-width:680px){
  #connect-dialog {padding:8px;}
  #connect-auth {grid-template-columns:minmax(0,1fr);}

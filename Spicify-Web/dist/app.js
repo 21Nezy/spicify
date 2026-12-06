@@ -359,29 +359,13 @@ function renderHome() {
     [t('À redécouvrir'), '◈', [...titles].sort((a,b) => count(a) - count(b) || history.indexOf(b.id) - history.indexOf(a.id) || a.title.localeCompare(b.title, 'fr'))],
   ];
   $('cards').replaceChildren();
-  const usedCovers = new Set();
   for (const [index, [title, icon, list]] of mixes.entries()) {
     const ids = list.slice(0, 20).map(track => track.id);
     const card = element('button', 'music-card mix-card', '');
     const art = element('span', 'mix-art', icon);
     art.dataset.mix = index;
     art.setAttribute('aria-hidden', 'true');
-    const coverKey = track => track.album ? normalize((track.albumArtist || track.artist)+' '+track.album) : track.artwork;
-    const covers = list.filter(track=>track.artwork);
-    const distinct = covers.find(track=>!usedCovers.has(coverKey(track)));
-    if (distinct) usedCovers.add(coverKey(distinct));
-    const sources = [...new Set([distinct?.artwork,...covers.map(track=>track.artwork)].filter(Boolean))].slice(0,5);
-    if (sources.length) {
-      const cover = new Image();
-      cover.alt = '';
-      cover.onerror = () => {
-        const next = sources.shift();
-        if (next) cover.src = next;
-        else cover.remove();
-      };
-      cover.src = sources.shift();
-      art.append(cover);
-    }
+    art.append(element('span','mix-art-name',title));
     card.append(art, element('strong', 'track-title', title), element('span', 'track-meta',
       ids.length ? ids.length + (ids.length === 1 ? ' titre' : ' titres') : index === 0 ? 'Écoute un titre pour commencer' : 'Aucun ajout daté'));
     const openMix = () => {

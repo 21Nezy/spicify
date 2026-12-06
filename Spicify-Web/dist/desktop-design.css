@@ -97,7 +97,11 @@
 .web-desktop .highlights :is(#cards,.discovery-grid,.home-playlist-cards) {
   grid-template-columns:repeat(auto-fit,minmax(min(var(--home-card-min),100%),1fr));gap:10px;
 }
-.web-desktop #cards {--home-card-min:148px;grid-template-columns:repeat(auto-fit,minmax(min(148px,100%),1fr));max-width:650px;}
+.web-desktop #cards {--home-card-min:148px;grid-template-columns:repeat(auto-fit,minmax(min(148px,100%),1fr));}
+.web-desktop #resume-card {width:min(100%,520px);}
+.web-desktop .recent-list {grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));}
+.web-desktop .recent-list .discovery-card {display:flex;align-items:center;}
+.web-desktop .recent-list .discovery-card img {width:42px;height:42px;flex:none;}
 .web-desktop #cards .mix-tile {min-width:0;}
 .web-desktop .highlights :is(.mix-card,.discovery-card) {padding:6px;border-radius:11px;}
 .web-desktop #cards .mix-art {
@@ -105,6 +109,10 @@
 }
 .web-desktop #cards .mix-art img {object-fit:contain;object-position:center;}
 .web-desktop #cards .mix-quick-play {right:12px;top:12px;}
+.web-desktop #cards .mix-art {aspect-ratio:1.75;}
+@media(hover:hover) and (pointer:fine) {
+  .web-desktop .mix-tile:not(:hover):not(:focus-within) .mix-quick-play {opacity:0;}
+}
 .web-desktop .highlights .discovery-grid img {aspect-ratio:1;object-fit:contain;}
 .web-desktop .workspace .now {
   padding:12px;
@@ -131,7 +139,9 @@
   font-size:clamp(1rem,1.3vw,1.25rem);line-height:1.35;padding:6px 2px;
   background:transparent;box-shadow:none;transform:none;opacity:.38;
 }
-.web-desktop #lyrics-sidebar .lyrics-line[data-near="1"] {opacity:.66;}
+.web-desktop #lyrics-sidebar .lyrics-line[data-near="1"] {opacity:.86;}
+.web-desktop #lyrics-sidebar .lyrics-line[data-near="2"] {opacity:.74;}
+.web-desktop #lyrics-sidebar .lyrics-line {overflow-wrap:anywhere;opacity:.63;}
 .web-desktop #lyrics-sidebar .lyrics-line[aria-current=true] {opacity:1;color:var(--ink);}
 .web-desktop #lyrics-sidebar .unsynced {mask-image:none;}
 .web-desktop #lyrics-sidebar .unsynced .lyrics-line {opacity:1;}

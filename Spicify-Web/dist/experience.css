@@ -36,8 +36,8 @@
 #lyrics-dialog .lyrics-scroll.unsynced::before,#lyrics-dialog .lyrics-scroll.unsynced::after {display:none;}
 #lyrics-dialog .lyrics-plain {font-size:clamp(1rem,3vw,1.8rem);white-space:pre-wrap;overflow-wrap:anywhere;}
 #lyrics-dialog .lyrics-line {font-size:calc(clamp(1.08rem,4vw,2.6rem) * var(--lyrics-font-scale,100) / 100); padding:calc(11px * var(--lyrics-line-spacing,1)) 3px;border-radius:0;color:#fff;opacity:var(--lyrics-inactive,.36);background:transparent;box-shadow:none;transform:none;transition:opacity var(--lyrics-speed,250ms),color var(--lyrics-speed,250ms),text-shadow var(--lyrics-speed,250ms);}
-#lyrics-dialog .lyrics-line[data-near="1"] {opacity:calc(var(--lyrics-inactive,.36) + .21);}
-#lyrics-dialog .lyrics-line[data-near="2"] {opacity:calc(var(--lyrics-inactive,.36) + .09);}
+#lyrics-dialog .lyrics-line[data-near="1"] {opacity:max(.78,calc(var(--lyrics-inactive,.36) + .21));}
+#lyrics-dialog .lyrics-line[data-near="2"] {opacity:max(.64,calc(var(--lyrics-inactive,.36) + .09));}
 #lyrics-dialog .lyrics-line:is([aria-current=true],:hover,:focus-visible) {color:white;background:transparent;box-shadow:none;opacity:1;text-shadow:0 0 18px #f4eaff60;transform:none;}
 #lyrics-dialog[data-align=center] :is(.lyrics-line,.lyrics-plain) {text-align:center;}
 #lyrics-dialog[data-mode=focus] .lyrics-track-heading {display:none;}
@@ -95,7 +95,8 @@
 #player-stage #lyrics-stage .lyrics-scroll:not(.unsynced)::before,
 #player-stage #lyrics-stage .lyrics-scroll:not(.unsynced)::after {content:"";display:block;height:35%;}
 #player-stage #lyrics-stage .lyrics-line {color:#fff;opacity:.40;background:transparent;box-shadow:none;transform:none;border-radius:0;font-size:clamp(1.5rem,3.8vw,3.65rem);font-weight:780;line-height:1.25;letter-spacing:-.025em;padding:.35em 0;transition:opacity 220ms ease,color 180ms ease;}
-#player-stage #lyrics-stage .lyrics-line[data-near="1"] {opacity:.61;}
+#player-stage #lyrics-stage .lyrics-line[data-near="1"] {opacity:.82;}
+#player-stage #lyrics-stage .lyrics-line[data-near="2"] {opacity:.67;}
 #player-stage #lyrics-stage .lyrics-line:is([aria-current=true],:hover,:focus-visible) {opacity:1;}
 #player-stage #lyrics-stage .lyrics-plain {font-size:clamp(1.15rem,2.6vw,2.4rem);line-height:1.45;}
 #player-stage.focus-mode .stage-content:has(#lyrics-stage:not([hidden])) {grid-template-columns:minmax(0,1fr);width:min(1100px,100%);}
