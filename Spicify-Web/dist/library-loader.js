@@ -1,12 +1,17 @@
 (()=>{
   const trigger=$('manage-library');
-  if(window.spicifyDesktop)return;
+  if(window.spicifyDesktop){
+    window.spicifyLibraryAuthorized=()=>window.spicifyDesktop.action('library-admin-status').catch(()=>false);
+    return;
+  }
   const direct=new URLSearchParams(location.search).get('admin')==='library';
   let loading=false;
   window.spicifyLibraryAuthorized=async()=>{
     try{
       const response=await fetch('/api/admin/library/session',{cache:'no-store',signal:AbortSignal.timeout(3500)});
-      return response.ok&&(await response.json()).authorized===true;
+      if(!response.ok)return false;
+      const state=await response.json();
+      return state.authorized===true&&state.cloud===true;
     }catch{return false;}
   };
   function load(){

@@ -26,12 +26,6 @@
   const initials = element('span','desktop-avatar-initials','');
   initials.setAttribute('aria-hidden','true');
   avatar.replaceChildren(initials,profileImage);
-  const tour = $('ultimate-tour-entry');
-  if (tour) account.querySelector('.account-menu-items').append(tour);
-  const command = element('button','',text('Palette de commandes','Command palette'));
-  command.type = 'button';
-  command.onclick = () => { account.open = false; $('command-open').click(); };
-  account.querySelector('.account-menu-items').append(command);
   function showName() {
     const name = profile.textContent.trim();
     const personalized = name && name !== 'Spicify';

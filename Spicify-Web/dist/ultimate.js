@@ -175,13 +175,6 @@
   $('command-open').after(launch);
   const helpButton=button(names.help,()=>{panel.close();open('help',$('settings'));},'ultimate-help-button');
   $('close-settings').before(helpButton);
-  const menu=$('account-menu');
-  const quickHelp=button(names.help,()=>{menu.open=false;open('help',$('account-menu-trigger'));});
-  menu.querySelector('.account-menu-items')?.append(quickHelp);
-  if(!window.spicifyDesktop){
-    const about=node('a',copy('Découvrir Spicify','About Spicify'));
-    about.href='./about.html';menu.querySelector('.account-menu-items')?.append(about);
-  }
   function focusSetting(selector){
     window.spicifySettings?.focus(selector);
   }
@@ -190,7 +183,9 @@
     ['studio','Studio','Studio',copy('Thèmes, disposition, profils et minuteur.','Themes, layout, profiles and sleep timer.'),
       [[copy('Ouvrir Studio','Open Studio'),destination('open-studio')]]],
     ['devices','Appareils','Devices',copy('Connect permet de choisir l’appareil qui lit la musique.','Connect lets you choose the device playing music.'),
-      [[copy('Ouvrir Connect','Open Connect'),destination('open-connect')]]],
+      [[copy('Ouvrir Connect','Open Connect'),destination('open-connect')],
+       [copy('Mes appareils','My devices'),destination('account-menu-devices')],
+       [copy('Sécurité du compte','Account security'),destination('account-menu-security')]]],
     ['intelligence','Intelligence','Intelligence',copy('Gère les recommandations, les radios et l’analyse locale.','Manage recommendations, radio and local analysis.'),
       [[copy('Ouvrir Intelligence','Open Intelligence'),destination('open-intelligence')]]],
     ['social','Social','Social',copy('Gère ton profil et la visibilité de ton activité.','Manage your profile and activity visibility.'),
@@ -203,14 +198,16 @@
        [copy('Diagnostic Connect','Connect diagnostics'),destination('open-connect',()=>{$('connect-diagnostics').open=true;})]]]
   ];
   for(const [id,fr,en,description,links] of panels)window.spicifySettings?.add(id,fr,en,description,links);
-  const entry=button(names.guide,()=>open('guide',entry));
-  entry.id='ultimate-tour-entry';
   const seen=()=>read('ultimate-tour-seen',false)===true;
-  const addEntry=()=>{
-    if(!seen()&&!entry.isConnected)document.querySelector('.collection-head > div')?.append(entry);
-  };
-  addEntry();
-  dialog.addEventListener('close',()=>{if(seen())entry.remove();});
+  const supportActions=[
+    [names.help,()=>{$('settings-dialog').close();open('help',$('settings'));}],
+    [copy('Palette de commandes','Command palette'),()=>{$('settings-dialog').close();go('command-open');}],
+    [copy('Statistiques','Listening stats'),()=>{$('settings-dialog').close();go('open-recap');}]
+  ];
+  if(!seen())supportActions.push([names.guide,()=>{$('settings-dialog').close();open('guide',$('settings'));}]);
+  if(window.spicifyDesktop) supportActions.push([copy('Connexion administrateur','Administrator sign-in'),
+    ()=>window.spicifyDesktop.action('library-admin').catch(()=>notice(copy('Impossible d’ouvrir Bibliothèque Pro.','Could not open Library Pro.')))]);
+  window.spicifySettings?.add('support','Aide et raccourcis','Help and shortcuts','',supportActions);
   const query=new URLSearchParams(location.search);
   const deepLink=query.get('connect')==='1'?()=>$('open-connect').click():query.get('help')==='1'?()=>open('help'):null;
   if(deepLink){

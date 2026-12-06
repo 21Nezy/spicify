@@ -72,7 +72,7 @@
     const name=$('account-menu-name').textContent.trim();
     accountName.textContent=name&&name!=='Spicify'?name:t('Profil');
     profile.firstElementChild.textContent=accountName.textContent.slice(0,1).toLocaleUpperCase();
-    const links=[['account-menu-account','Mon compte'],['account-menu-security','Sécurité'],['account-menu-settings','Paramètres'],['open-studio','Studio'],['open-intelligence','Intelligence'],['account-menu-recap','Statistiques'],['open-connect','Appareils Connect'],['install','Installer l’appli'],['account-menu-logout','Déconnexion']];
+    const links=[['account-menu-account','Mon compte'],['account-menu-settings','Paramètres'],['install','Installer l’appli'],['account-menu-logout','Déconnexion']];
     profileLinks.replaceChildren(...links.flatMap(([id,label])=>{
       const source=$(id);
       return source&&!source.hidden?[button(t(label),()=>source.click())]:[];
@@ -85,7 +85,7 @@
       profileLinks.append(link);
     }
     window.spicifyLibraryAuthorized?.().then(authorized=>{
-      if(authorized&&page==='profile'&&about.isConnected)about.before(button(t('Gérer la bibliothèque'),()=>$('manage-library').click()));
+      if(authorized&&page==='profile'&&about.isConnected)about.before(button(uiLanguage==='en'?'Publish music':'Mettre des musiques en ligne',()=>$('manage-library').click()));
     });
   }
   function navigate(target){

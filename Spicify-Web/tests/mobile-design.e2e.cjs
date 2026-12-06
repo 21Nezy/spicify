@@ -273,15 +273,15 @@ server.stderr.on('data',b=>log+=b);server.stdout.on('data',b=>log+=b);
      window.fetch=fetchPage;
      const playlistDownload=download.hidden&&triedVariant;
      window.fetch=(url,options)=>String(url).startsWith('/api/admin/library/session')
-       ? Promise.resolve(Response.json({authorized:false})) : fetchPage(url,options);
+       ? Promise.resolve(Response.json({authorized:false,cloud:true})) : fetchPage(url,options);
      tab('profile');
      await nap();
      const visitorAccess=$('manage-library').hidden&&!document.querySelector('[data-view=online]')&&
-       ![...document.querySelectorAll('.phone-profile-links button')].some(item=>item.textContent==='Gérer la bibliothèque');
+       ![...document.querySelectorAll('.phone-profile-links button')].some(item=>item.textContent==='Mettre des musiques en ligne');
      window.fetch=(url,options)=>String(url).startsWith('/api/admin/library/session')
-       ? Promise.resolve(Response.json({authorized:true})) : fetchPage(url,options);
+       ? Promise.resolve(Response.json({authorized:true,cloud:true})) : fetchPage(url,options);
      tab('profile');
-     await until(()=>[...document.querySelectorAll('.phone-profile-links button')].some(item=>item.textContent==='Gérer la bibliothèque'));
+     await until(()=>[...document.querySelectorAll('.phone-profile-links button')].some(item=>item.textContent==='Mettre des musiques en ligne'));
      window.fetch=fetchPage;
      $('fullscreen').click();
      await nap();

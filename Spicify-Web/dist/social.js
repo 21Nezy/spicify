@@ -330,6 +330,7 @@
   }
   window.spicifySocialProfile=openCommunity;
   const open=makeButton(local('Communauté','Community'),()=>openCommunity());
+  open.classList.add('compact-profile-secondary');
   $('open-studio').after(open);
   dialog.addEventListener('close',()=>{generation++;lock(false);});
 })();

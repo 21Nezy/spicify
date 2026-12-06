@@ -63,6 +63,9 @@ function request(port,url,method='GET',data,headers={}){
   return fs.existsSync(dir)?fs.readdirSync(dir).length:0;
  });
  assert.equal((await request(port,admin+'/tracks')).status,401);
+ assert.deepEqual((await request(port,admin+'/session')).json,{authorized:false,cloud:true});
+ assert.deepEqual((await request(port,admin+'/session','GET',null,auth)).json,{authorized:true,cloud:true});
+ assert.equal((await request(port,admin+'/upload','POST',wave('Visiteur'),{'x-spicify-filename':'Test.wav'})).status,401);
  assert.equal((await upload('CSRF',{Origin:'https://other.example'})).status,403);
  assert.equal((await request(port,admin+'/upload','POST',Buffer.from('bad'),{...auth,'x-spicify-filename':'test.wav'})).status,422);
  const imports=await Promise.all([upload('Premier'),upload('Second'),upload('Premier')]);

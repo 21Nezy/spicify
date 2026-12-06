@@ -42,6 +42,10 @@
 .account-menu-items{position:absolute;inset:calc(100% + 8px) 0 auto auto;z-index:10;min-width:170px;padding:8px;display:grid;gap:3px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0007}
 .account-menu-items strong,.account-menu-items button{padding:7px;text-align:left;overflow-wrap:anywhere}
 .account-menu-items button:hover{background:var(--raised)}
+.account-menu-items {width:max-content;max-width:min(250px,calc(100vw - 24px));gap:2px;padding:6px;}
+.account-menu-items :is(button,a,strong) {padding:7px 9px;min-height:32px;font-size:.85rem;line-height:1.35;text-align:left;}
+.account-menu-items :is(#open-studio,#account-menu-security,#account-menu-devices,#account-menu-recap,.compact-profile-secondary) {display:none;}
+.account-menu-items #account-menu-admin:not([hidden]) {color:var(--accent);font-weight:700;}
 .auth-nav{display:flex;gap:6px;flex-wrap:wrap}
 .auth-nav button[aria-pressed=true]{border:1px solid var(--accent)}
 #connect-totp-qr{display:block;max-width:100%;margin:12px 0;background:#fff;border-radius:8px}
